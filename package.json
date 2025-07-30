@@ -33,7 +33,10 @@
     "migrate:perfect": "node migration-scripts/perfect-migration.js",
     "migrate:simple": "node migration-scripts/simple-perfect-migration.js",
     "fix:social": "node migration-scripts/fix-comments-likes.js",
-    "diagnose": "node migration-scripts/precise-diagnostic.js"
+    "diagnose": "node migration-scripts/precise-diagnostic.js",
+    "migrate:rbac": "node migration-scripts/migrate-rbac-complete.js",
+    "seed:rbac": "ts-node src/scripts/seed-rbac.ts",
+    "setup:rbac": "node setup-modern-rbac.js"
   },
   "dependencies": {
     "@nestjs/bull": "^11.0.2",
@@ -46,6 +49,7 @@
     "@nestjs/schedule": "^6.0.0",
     "@nestjs/swagger": "^11.2.0",
     "@prisma/client": "^6.12.0",
+    "@types/ua-parser-js": "^0.7.39",
     "bcryptjs": "^3.0.2",
     "bull": "^4.16.5",
     "class-transformer": "^0.5.1",
@@ -58,7 +62,9 @@
     "redis": "^5.6.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
-    "swagger-ui-express": "^5.0.1"
+    "swagger-ui-express": "^5.0.1",
+    "ua-parser-js": "^2.0.4",
+    "uuid": "^11.1.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -75,6 +81,7 @@
     "@types/jsonwebtoken": "^9.0.10",
     "@types/node": "^22.16.4",
     "@types/supertest": "^6.0.2",
+    "@types/uuid": "^10.0.0",
     "eslint": "^9.18.0",
     "eslint-config-prettier": "^10.0.1",
     "eslint-plugin-prettier": "^5.2.2",

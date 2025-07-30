@@ -1,0 +1,353 @@
+// src/users/users.controller.ts
+import {
+  Controller,
+  Get,
+  Put,
+  Delete,
+  Post,
+  Body,
+  Param,
+  Query,
+  UseGuards,
+  Request,
+  ParseIntPipe,
+  HttpCode,
+  HttpStatus,
+  NotFoundException,
+  ConflictException,
+  BadRequestException
+} from '@nestjs/common';
+import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
+import { UsersService } from './users.service';
+import { UpdateUserDto } from './dto/update-user.dto';
+import { ChangePasswordDto } from './dto/change-password.dto';
+import { UserQueryDto } from './dto/user-query.dto';
+import { UpdateUserStatusDto } from './dto/update-user-status.dto';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+
+import { RequirePermissions } from '../auth/decorators/permissions.decorator';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { RBACGuard } from '../guards/rbac.guard';
+
+@ApiTags('👥 Users Management')
+@ApiBearerAuth()
+@UseGuards(JwtAuthGuard)
+@Controller('users')
+export class UsersController {
+  constructor(private readonly usersService: UsersService) {}
+
+  /**
+   * 👥 RÉCUPÉRER TOUS LES UTILISATEURS (Admin/Moderator seulement)
+   */
+  @Get()
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer tous les utilisateurs avec filtres et pagination',
+    description: 'Endpoint pour les admins et modérateurs pour gérer les utilisateurs'
+  })
+  @ApiResponse({ status: 200, description: 'Liste des utilisateurs récupérée avec succès' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  @ApiQuery({ name: 'page', required: false, description: 'Numéro de page' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Nombre d\'éléments par page' })
+  @ApiQuery({ name: 'search', required: false, description: 'Recherche par nom, email ou téléphone' })
+  @ApiQuery({ name: 'status', required: false, enum: ['active', 'inactive', 'banned'] })
+  @ApiQuery({ name: 'role', required: false, description: 'Filtrer par rôle' })
+  @ApiQuery({ name: 'region', required: false, description: 'Filtrer par région' })
+  async getAllUsers(@Query() query: UserQueryDto) {
+    return this.usersService.getAllUsers(query);
+  }
+
+  /**
+   * 👤 RÉCUPÉRER MON PROFIL
+   */
+  @Get('me')
+  @ApiOperation({
+    summary: 'Récupérer mon profil utilisateur',
+    description: 'Récupère les informations du profil de l\'utilisateur connecté'
+  })
+  @ApiResponse({ status: 200, description: 'Profil utilisateur récupéré avec succès' })
+  @ApiResponse({ status: 401, description: 'Non authentifié' })
+  async getMyProfile(@CurrentUser() user: any) {
+    return this.usersService.getUserById(user.userId);
+  }
+
+  /**
+   * ✏️ METTRE À JOUR MON PROFIL
+   */
+  @Put('me')
+  @ApiOperation({
+    summary: 'Mettre à jour mon profil',
+    description: 'Permet à un utilisateur de modifier ses informations personnelles'
+  })
+  @ApiResponse({ status: 200, description: 'Profil mis à jour avec succès' })
+  @ApiResponse({ status: 400, description: 'Données invalides' })
+  @ApiResponse({ status: 409, description: 'Email ou téléphone déjà utilisé' })
+  async updateMyProfile(@CurrentUser() user: any, @Body() updateDto: UpdateUserDto) {
+    // ✅ VALIDATION MANUELLE SUPPLÉMENTAIRE
+    if (updateDto.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updateDto.email)) {
+      throw new BadRequestException('Format d\'email invalide');
+    }
+
+    const userId = user.sub || user.userId || user.id;
+
+    if (!userId) {
+      throw new BadRequestException('ID utilisateur non trouvé dans le token');
+    }
+
+    return this.usersService.updateUserProfile(userId, updateDto);
+  }
+
+  /**
+   * 🔐 CHANGER MON MOT DE PASSE
+   */
+  @Put('me/password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Changer mon mot de passe',
+    description: 'Permet à un utilisateur de modifier son mot de passe en fournissant l\'ancien'
+  })
+  @ApiResponse({ status: 200, description: 'Mot de passe modifié avec succès' })
+  @ApiResponse({ status: 400, description: 'Mot de passe actuel incorrect ou nouveau mot de passe invalide' })
+  async changeMyPassword(@CurrentUser() user: any, @Body() changePasswordDto: ChangePasswordDto) {
+    return this.usersService.changePassword(user.userId, changePasswordDto);
+  }
+
+  /**
+   * 🎯 RECHERCHE D'UTILISATEURS
+   */
+  @Get('search')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Rechercher des utilisateurs',
+    description: 'Recherche d\'utilisateurs par nom, email ou téléphone'
+  })
+  @ApiQuery({ name: 'q', description: 'Terme de recherche' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Nombre de résultats (max 20)' })
+  @ApiResponse({ status: 200, description: 'Résultats de recherche' })
+  async searchUsers(
+    @Query('q') searchTerm: string,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 10
+  ) {
+    if (!searchTerm || searchTerm.trim().length < 2) {
+      return { users: [], message: 'Le terme de recherche doit contenir au moins 2 caractères' };
+    }
+
+    const maxLimit = Math.min(limit, 20); // Maximum 20 résultats
+    return { users: await this.usersService.searchUsers(searchTerm.trim(), maxLimit) };
+  }
+
+  /**
+   * 📊 STATISTIQUES UTILISATEURS (Admin seulement)
+   */
+  @Get('statistics')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('analytics', ['read'])
+  @ApiOperation({
+    summary: 'Statistiques des utilisateurs',
+    description: 'Récupère les statistiques générales des utilisateurs pour le dashboard admin'
+  })
+  @ApiResponse({ status: 200, description: 'Statistiques récupérées avec succès' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async getUsersStatistics() {
+    return this.usersService.getUsersStatistics();
+  }
+
+  /**
+   * 👤 RÉCUPÉRER UN UTILISATEUR PAR ID (Admin/Moderator)
+   */
+  @Get(':id')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer un utilisateur par ID',
+    description: 'Récupère les détails complets d\'un utilisateur spécifique'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Utilisateur trouvé' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async getUserById(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.getUserById(id);
+  }
+
+  /**
+   * ✏️ METTRE À JOUR UN UTILISATEUR (Admin/Moderator)
+   */
+  @Put(':id')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['update'])
+  @ApiOperation({
+    summary: 'Mettre à jour un utilisateur',
+    description: 'Permet aux admins et modérateurs de modifier le profil d\'un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Utilisateur mis à jour avec succès' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async updateUser(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() updateDto: UpdateUserDto,
+    @CurrentUser() user: any
+  ) {
+    return this.usersService.updateUserProfile(id, updateDto, user.userId);
+  }
+
+  /**
+   * 🔒 METTRE À JOUR LE STATUT D'UN UTILISATEUR (Admin/Moderator)
+   */
+  @Put(':id/status')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['moderate'])
+  @ApiOperation({
+    summary: 'Mettre à jour le statut d\'un utilisateur',
+    description: 'Permet de bannir, désactiver ou réactiver un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Statut mis à jour avec succès' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async updateUserStatus(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() statusDto: UpdateUserStatusDto,
+    @CurrentUser() user: any
+  ) {
+    return this.usersService.updateUserStatus(id, statusDto, user.userId);
+  }
+
+  /**
+   * 🗑️ SUPPRIMER UN UTILISATEUR (Super Admin seulement)
+   */
+  @Delete(':id')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['delete'])
+  @ApiOperation({
+    summary: 'Supprimer un utilisateur',
+    description: 'Suppression définitive d\'un utilisateur (Super Admin seulement)'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Utilisateur supprimé avec succès' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async deleteUser(@Param('id', ParseIntPipe) id: number, @CurrentUser() user: any) {
+    return this.usersService.deleteUser(id, user.userId);
+  }
+
+  /**
+   * 🎮 RÉCUPÉRER LES BADGES D'UN UTILISATEUR
+   */
+  @Get(':id/badges')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer les badges d\'un utilisateur',
+    description: 'Liste tous les badges obtenus par un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Badges récupérés avec succès' })
+  async getUserBadges(@Param('id', ParseIntPipe) id: number) {
+    // Cette méthode sera implémentée dans le module Gamification
+    return {
+      user_id: id,
+      badges: [],
+      message: 'Fonctionnalité badges disponible dans le module Gamification'
+    };
+  }
+
+  /**
+   * 📋 RÉCUPÉRER L'HISTORIQUE DES SONDAGES D'UN UTILISATEUR
+   */
+  @Get(':id/surveys')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Historique des sondages d\'un utilisateur',
+    description: 'Liste tous les sondages auxquels un utilisateur a participé'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiQuery({ name: 'page', required: false, description: 'Page de pagination' })
+  @ApiQuery({ name: 'limit', required: false, description: 'Nombre par page' })
+  @ApiResponse({ status: 200, description: 'Historique récupéré avec succès' })
+  async getUserSurveys(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20
+  ) {
+    // Cette méthode sera implémentée dans le module Surveys
+    return {
+      user_id: id,
+      surveys: [],
+      pagination: {
+        current_page: page,
+        total_pages: 0,
+        total_items: 0,
+        items_per_page: limit
+      },
+      message: 'Fonctionnalité historique sondages disponible dans le module Surveys'
+    };
+  }
+
+  /**
+   * 💰 RÉCUPÉRER L'HISTORIQUE DES PAIEMENTS D'UN UTILISATEUR
+   */
+  @Get(':id/payments')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('payments', ['read'])
+  @ApiOperation({
+    summary: 'Historique des paiements d\'un utilisateur',
+    description: 'Liste toutes les demandes de paiement d\'un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiQuery({ name: 'status', required: false, enum: ['pending', 'approved', 'rejected', 'paid'] })
+  @ApiResponse({ status: 200, description: 'Historique des paiements récupéré' })
+  async getUserPayments(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('status') status?: string
+  ) {
+    // Cette méthode sera implémentée dans le module Payments
+    return {
+      user_id: id,
+      payments: [],
+      total_earned: 0,
+      total_pending: 0,
+      message: 'Fonctionnalité paiements disponible dans le module Payments'
+    };
+  }
+
+  /**
+   * 🔍 RÉCUPÉRER LES SESSIONS ACTIVES D'UN UTILISATEUR (Admin)
+   */
+  @Get(':id/sessions')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Sessions actives d\'un utilisateur',
+    description: 'Liste toutes les sessions actives d\'un utilisateur pour surveillance'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Sessions récupérées avec succès' })
+  async getUserSessions(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.getUserSessions(id);
+  }
+
+  /**
+   * 🚫 DÉCONNECTER TOUTES LES SESSIONS D'UN UTILISATEUR (Admin)
+   */
+  @Post(':id/logout-all')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['moderate'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Déconnecter toutes les sessions d\'un utilisateur',
+    description: 'Force la déconnexion de toutes les sessions actives d\'un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Toutes les sessions ont été déconnectées' })
+  async logoutUserAllSessions(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: any
+  ) {
+    return this.usersService.logoutUserAllSessions(id, user.userId);
+  }
+}

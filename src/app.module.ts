@@ -1,16 +1,39 @@
-import { Module } from '@nestjs/common';
+// ===== src/app.module.ts =====
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtModule } from '@nestjs/jwt'; // ← AJOUT: Import nécessaire
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
-import { ConfigModule } from '@nestjs/config';
+import { ConfigModule, ConfigService } from '@nestjs/config'; // ← AJOUT: ConfigService
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from '../prisma/prisma.module';
+import { ActivityTrackingMiddleware } from './middleware/activity-tracking.middleware';
+import { AuthModule } from './auth/auth.module';
+import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
+
+import { UsersModule } from './users';
+import { ValidationPipe } from '@nestjs/common';
+import { SurveysModule } from './surveys';
+import { RewardsModule } from './rewards/rewards.module';
+// import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
   imports: [
-
     // Configuration globale
     ConfigModule.forRoot({
       isGlobal: true,
+    }),
+
+    // JWT Module pour le middleware - CORRECTION DU PROBLÈME
+    JwtModule.registerAsync({
+      imports: [ConfigModule],
+      useFactory: async (configService: ConfigService) => ({
+        secret: configService.get<string>('JWT_SECRET'),
+        signOptions: {
+          expiresIn: configService.get<string>('JWT_EXPIRES_IN') || '24h',
+        },
+      }),
+      inject: [ConfigService],
     }),
 
     // Prisma globalement disponible
@@ -19,8 +42,30 @@ import { PrismaModule } from '../prisma/prisma.module';
     // Scheduler pour les tâches automatiques
     ScheduleModule.forRoot(),
 
+    // Modules business
+    AuthModule,
+    UsersModule,
+    SurveysModule,
+    RewardsModule,
+    // PaymentsModule, // ← À ajouter plus tard
+    // AdminModule, // ← À ajouter plus tard
+
+
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    // RBACGuard est injecté manuellement dans les contrôleurs qui en ont besoin
+  ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(ActivityTrackingMiddleware)
+      .forRoutes('*'); // Applique sur TOUTES les routes
+  }
+}
