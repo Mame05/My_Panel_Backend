@@ -1,46 +1,63 @@
-// ========================================================================================
-// MODULE REWARDS COMPLET + SCRIPT DE TEST
-// ========================================================================================
+import { Module, MiddlewareConsumer, NestModule } from '@nestjs/common';
 
-// ===== src/rewards/rewards.module.ts =====
-import { Module } from '@nestjs/common';
-import { PrismaModule } from '../prisma/prisma.module';
-import { AuditModule } from '../audit/audit.module';
-
-// Services
-import { RewardsService } from './rewards.service';
-import { PointsService } from './services/points.service';
-import { XpService } from './services/xp.service';
-import { BadgesService } from './services/badges.service';
 
 // Controllers
 import { RewardsController } from './rewards.controller';
-import { PointsController } from './points.controller';
+
+// Services
+
+import { XpService } from './services/xp.service';
+import { BadgesService } from './services/badges.service';
+import { ConfigService } from './services/config.service';
+import { RewardCalculatorService } from './services/reward-calculator.service';
+
+// Hooks et Intégrations
+import { SurveyCompletionHook } from './hooks/survey-completion.hook';
+import { ReferralHook } from './hooks/referral.hook';
+import { XpAttributionInterceptor } from './interceptors/xp-attribution.interceptor';
+import { DailyLoginMiddleware } from './middleware/daily-login.middleware';
 import { XpController } from './xp.controller';
 import { BadgesController } from './badges.controller';
+import { PrismaModule } from '../../prisma/prisma.module';
+import { RewardsService } from './services/rewards.service';
 
 @Module({
-  imports: [
-    PrismaModule,
-    AuditModule,
-  ],
+  imports: [PrismaModule],
   controllers: [
     RewardsController,
-    PointsController,
     XpController,
     BadgesController,
   ],
   providers: [
+    // Services principaux
     RewardsService,
-    PointsService,
     XpService,
     BadgesService,
+    ConfigService,
+    RewardCalculatorService,
+
+    // ✅ NOUVEAUX : Hooks et intégrations
+    SurveyCompletionHook,
+    ReferralHook,
+    XpAttributionInterceptor,
+    DailyLoginMiddleware,
   ],
   exports: [
+    // Services exportés pour les autres modules
     RewardsService,
-    PointsService,
     XpService,
     BadgesService,
+
+    // ✅ NOUVEAUX : Hooks exportés
+    SurveyCompletionHook,
+    ReferralHook,
   ],
 })
-export class RewardsModule {}
+export class RewardsModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    // ✅ Middleware pour attribution automatique daily login
+    consumer
+      .apply(DailyLoginMiddleware)
+      .forRoutes('*'); // Appliqué sur toutes les routes pour détecter les connexions
+  }
+}

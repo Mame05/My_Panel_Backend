@@ -130,10 +130,6 @@ model User {
   created_surveys  Survey[]         @relation("SurveyCreator")
   action_logs      ActionLog[] // Ajoutez aussi cette ligne
 
-   user_point_transactions  PointTransaction[]      @relation("UserPointTransactions")
-   withdrawal_reservations   WithdrawalReservation[] @relation("UserWithdrawalReservations")
-   reward_logs              RewardLog[]             @relation("UserRewardLogs")
-   admin_reward_logs        RewardLog[]             @relation("AdminRewardLogs")
 
   @@index([email])
   @@index([status])
@@ -873,108 +869,4 @@ model SecurityEvent {
   @@index([created_at])
   @@index([is_resolved])
   @@map("security_events")
-}
-
-
-// ==============================================================================
-// TRANSACTIONS POINTS (SYSTÈME 1 POINT = 1 FCFA)
-// ==============================================================================
-
-model PointTransaction {
-  id          Int      @id @default(autoincrement())
-  user_id     Int
-  amount      Int      // Montant en FCFA (1 point = 1 FCFA)
-  balance     Int      // Solde après transaction
-  type        String   @db.VarChar(20) // CREDIT, DEBIT
-  source      String   @db.VarChar(50) // SURVEY_COMPLETION, DAILY_LOGIN, etc.
-  description String   @db.Text
-  metadata    Json     @default("{}")
-  created_at  DateTime @default(now())
-
-  // Relations
-  user User @relation("UserPointTransactions", fields: [user_id], references: [id], onDelete: Cascade)
-
-  @@index([user_id])
-  @@index([type])
-  @@index([source])
-  @@index([created_at])
-  @@map("point_transactions")
-}
-
-// ==============================================================================
-// RÉSERVATIONS DE RETRAIT (INTERFACE AVEC MODULE PAYMENTS)
-// ==============================================================================
-
-model WithdrawalReservation {
-  id               String    @id @default(cuid())
-  user_id          Int
-  amount           Int       // Montant en FCFA
-  payment_method_id Int?     // Optionnel pour flexibilité
-  status           String    @default("pending") @db.VarChar(20) // pending, confirmed, cancelled
-  created_at       DateTime  @default(now())
-  confirmed_at     DateTime?
-  cancelled_at     DateTime?
-  reason           String?   @db.Text
-  metadata         Json      @default("{}")
-
-  // Relations
-  user User @relation("UserWithdrawalReservations", fields: [user_id], references: [id], onDelete: Cascade)
-
-  @@index([user_id])
-  @@index([status])
-  @@index([created_at])
-  @@map("withdrawal_reservations")
-}
-
-// ==============================================================================
-// CONFIGURATION RÉCOMPENSES (PARAMÈTRES DYNAMIQUES)
-// ==============================================================================
-
-model RewardConfig {
-  id          Int      @id @default(autoincrement())
-  key         String   @unique @db.VarChar(100)
-  value       String   @db.Text
-  type        String   @default("number") @db.VarChar(20) // number, boolean, json
-  description String?  @db.Text
-  category    String   @default("general") @db.VarChar(50) // xp, points, badges, multipliers
-  is_active   Boolean  @default(true)
-  min_value   Float?   @db.Real
-  max_value   Float?   @db.Real
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
-
-  @@index([key])
-  @@index([category])
-  @@index([is_active])
-  @@map("reward_configs")
-}
-
-// ==============================================================================
-// LOGS RÉCOMPENSES (AUDIT DÉTAILLÉ)
-// ==============================================================================
-
-model RewardLog {
-  id           Int      @id @default(autoincrement())
-  user_id      Int
-  action_type  String   @db.VarChar(50) // xp_awarded, points_awarded, badge_unlocked, etc.
-  amount       Int?     // Montant XP ou Points
-  target_type  String?  @db.VarChar(50) // badge, level, survey, etc.
-  target_id    Int?
-  source       String   @db.VarChar(50) // SURVEY_COMPLETION, ADMIN_AWARD, etc.
-  description  String   @db.Text
-  metadata     Json     @default("{}")
-  admin_id     Int?     // Si action par admin
-  ip_address   String?  @db.VarChar(45)
-  created_at   DateTime @default(now())
-
-  // Relations
-  user  User  @relation("UserRewardLogs", fields: [user_id], references: [id], onDelete: Cascade)
-  admin User? @relation("AdminRewardLogs", fields: [admin_id], references: [id], onDelete: SetNull)
-
-  @@index([user_id])
-  @@index([action_type])
-  @@index([source])
-  @@index([created_at])
-  @@index([admin_id])
-  @@map("reward_logs")
 }
