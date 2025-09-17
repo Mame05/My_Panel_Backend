@@ -10,6 +10,183 @@ export class SocialAnalyticsService {
 
   constructor(private readonly prisma: PrismaService) {}
 
+  async getAllComments(
+    limit: number = 50,
+    offset: number = 0,
+    targetType?: string
+  ): Promise<{
+    comments: any[];
+    total: number;
+    hasMore: boolean;
+    pagination: any;
+  }> {
+    try {
+      // Construire les conditions WHERE
+      const where: any = {};
+      if (targetType) {
+        where.target_type = targetType;
+      }
+
+      // Compter le total
+      const total = await this.prisma.comment.count({ where });
+
+      // ✅ CORRECTION: Récupérer les commentaires avec les bonnes relations
+      const comments = await this.prisma.comment.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstname: true,
+              lastname: true,
+              level: true,
+              xp: true,
+            }
+          }
+          // ✅ SUPPRIMÉ: _count.likes car ça n'existe pas dans votre schéma
+          // Vous avez déjà like_count et reply_count comme champs directs
+        },
+        orderBy: {
+          created_at: 'desc'
+        },
+        skip: offset,
+      });
+
+      // Calculer la pagination
+      const totalPages = Math.ceil(total / limit);
+      const currentPage = Math.floor(offset / limit) + 1;
+      const hasMore = offset + comments.length < total;
+
+      // ✅ CORRECTION: Formater les commentaires correctement
+      const formattedComments = comments.map(comment => ({
+        id: comment.id,
+        content: comment.content,
+        user_id: comment.user_id,
+        target_type: comment.target_type,
+        target_id: comment.target_id,
+        parent_id: comment.parent_id,
+        depth: comment.depth || 0,
+        like_count: comment.like_count,    // ✅ Champ direct du schéma
+        reply_count: comment.reply_count,  // ✅ Champ direct du schéma
+        is_approved: comment.is_approved ?? true,
+        is_flagged: comment.is_flagged ?? false,
+        created_at: comment.created_at,
+        updated_at: comment.updated_at,
+
+        // ✅ CORRECTION: Informations utilisateur avec vérification
+        author: {
+          id: comment.user.id,
+          name: `${comment.user.firstname} ${comment.user.lastname}`.trim(),
+          firstName: comment.user.firstname,
+          lastName: comment.user.lastname,
+          level: comment.user.level || 1,
+          xp: comment.user.xp || 0
+        }
+      }));
+
+      this.logger.log(`getAllComments: ${comments.length}/${total} commentaires récupérés`);
+
+      return {
+        comments: formattedComments,
+        total,
+        hasMore,
+        pagination: {
+          limit,
+          offset,
+          totalPages,
+          currentPage
+        }
+      };
+
+    } catch (error) {
+      this.logger.error('Erreur getAllComments:', error);
+      return {
+        comments: [],
+        total: 0,
+        hasMore: false,
+        pagination: {
+          limit,
+          offset,
+          totalPages: 0,
+          currentPage: 1
+        }
+      };
+    }
+  }
+
+
+  async getContentWithComments(): Promise<any[]> {
+    try {
+      // Récupérer tous les target_type et target_id qui ont des commentaires
+      const commentTargets = await this.prisma.comment.groupBy({
+        by: ['target_type', 'target_id'],
+        _count: {
+          id: true
+        },
+        orderBy: {
+          _count: {
+            id: 'desc'
+          }
+        }
+      });
+
+      this.logger.log(`Found ${commentTargets.length} content items with comments`);
+
+      const contentWithComments = await Promise.all(
+        commentTargets.map(async (target) => {
+          let contentInfo: any = {
+            id: target.target_id,
+            type: target.target_type,
+            title: `${target.target_type} #${target.target_id}`,
+            commentCount: target._count.id
+          };
+
+          // Récupérer les détails selon le type
+          try {
+            if (target.target_type === 'survey') {
+              const survey = await this.prisma.survey.findUnique({
+                where: { id: target.target_id },
+                select: { id: true, title: true, description: true, created_at: true }
+              });
+              if (survey) {
+                contentInfo = {
+                  ...contentInfo,
+                  title: survey.title,
+                  description: survey.description,
+                  createdAt: survey.created_at
+                };
+              }
+            } else if (target.target_type === 'survey_analysis') {
+              const analysis = await this.prisma.surveyAnalysis.findUnique({
+                where: { id: target.target_id },
+                select: { id: true, title: true, content: true, created_at: true }
+              });
+              if (analysis) {
+                contentInfo = {
+                  ...contentInfo,
+                  title: analysis.title,
+                  description: analysis.content?.substring(0, 100) + '...',
+                  createdAt: analysis.created_at
+                };
+              }
+            }
+          } catch (err) {
+            this.logger.warn(`Could not fetch details for ${target.target_type} #${target.target_id}`);
+          }
+
+          return contentInfo;
+        })
+      );
+
+      return contentWithComments;
+
+    } catch (error) {
+      this.logger.error('Erreur getContentWithComments:', error);
+      return [];
+    }
+  }
+
+
   /**
    * 📊 Statistiques sociales globales
    */

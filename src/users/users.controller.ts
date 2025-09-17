@@ -350,4 +350,7 @@ export class UsersController {
   ) {
     return this.usersService.logoutUserAllSessions(id, user.userId);
   }
+
+
+
 }

@@ -16,6 +16,9 @@ import { ValidationPipe } from '@nestjs/common';
 import { SurveysModule } from './surveys';
 import { RewardsModule } from './rewards/rewards.module';
 import { SocialModule } from './social/social.module';
+import { RbacModule } from './rbac/rbac.module';
+import { SecurityModule } from './security/security.module';
+import { DashboardModule } from './dashboard/dashboard.module';
 // import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
@@ -49,6 +52,9 @@ import { SocialModule } from './social/social.module';
     SurveysModule,
     RewardsModule,
     SocialModule,
+    RbacModule,
+    SecurityModule, // Ajouter ici
+    DashboardModule,
     // PaymentsModule, // ← À ajouter plus tard
     // AdminModule, // ← À ajouter plus tard
 

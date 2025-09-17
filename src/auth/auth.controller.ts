@@ -14,7 +14,7 @@ import {
   HttpCode,
   HttpStatus,
   ParseIntPipe,
-  ValidationPipe
+  ValidationPipe, BadRequestException, UnauthorizedException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -55,7 +55,7 @@ export class AuthController {
   })
   @ApiBody({ type: LoginDto })
   @ApiResponse({ status: 200, description: 'Connexion réussie', type: AuthResponseDto })
-  @ApiResponse({ status: 401, description: 'Identifiants incorrects' })
+  @ApiResponse({ status: 401, description: 'Identifiant9s incorrects' })
   async login(
     @Body(ValidationPipe) loginDto: LoginDto,
     @Req() request: Request
@@ -100,23 +100,88 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Renouvellement token',
-    description: 'Génère un nouveau token d\'accès'
+    description: 'Génère un nouveau token d\'accès avec refresh token'
   })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        refreshToken: { type: 'string' }
+        refreshToken: { type: 'string', description: 'Refresh token JWT' }
+      },
+      required: ['refreshToken']
+    }
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Token renouvelé avec succès',
+    schema: {
+      type: 'object',
+      properties: {
+        message: { type: 'string' },
+        user: {
+          type: 'object',
+          properties: {
+            id: { type: 'number' },
+            email: { type: 'string' },
+            role: { type: 'string' }
+          }
+        },
+        tokens: {
+          type: 'object',
+          properties: {
+            accessToken: { type: 'string' },
+            refreshToken: { type: 'string' },
+            expiresIn: { type: 'number' }
+          }
+        },
+        fraudScore: { type: 'number' },
+        isFirstLogin: { type: 'boolean' }
       }
     }
   })
-  @ApiResponse({ status: 200, description: 'Token renouvelé' })
-  async refreshToken(@Body('refreshToken') refreshToken: string) {
-    // Version simplifiée - retourne un message pour l'instant
-    return {
-      message: 'Refresh token fonctionnalité à implémenter',
-      refreshToken: refreshToken
-    };
+  @ApiResponse({ status: 401, description: 'Refresh token invalide ou expiré' })
+  async refreshToken(
+    @Body('refreshToken') refreshToken: string,
+    @Req() request: Request
+  ): Promise<AuthResponseDto> {
+    console.log('🔄 CONTROLLER - Refresh token request received');
+    console.log('🔄 CONTROLLER - Refresh token preview:', refreshToken?.substring(0, 50) + '...');
+
+    if (!refreshToken) {
+      throw new BadRequestException('Refresh token requis');
+    }
+
+    try {
+      // ✅ UTILISER LA VRAIE MÉTHODE DU SERVICE
+      const result = await this.authService.refreshToken(refreshToken, request);
+
+      console.log('✅ CONTROLLER - Refresh token success:', {
+        hasUser: !!result.user,
+        hasTokens: !!result.accessToken && !!result.refreshToken
+      });
+
+      // ✅ RETOURNER LE FORMAT EXACT ATTENDU PAR VOTRE FRONTEND
+      return {
+        message: 'Token renouvelé avec succès',
+        user: result.user,
+        tokens: {
+          accessToken: result.accessToken,
+          refreshToken: result.refreshToken,
+          expiresIn: result.expiresIn || 24 * 60 * 60 // 24h en secondes
+        },
+        fraudScore: 0, // Valeur par défaut pour refresh
+        isFirstLogin: false // Toujours false pour refresh
+      };
+
+    } catch (error) {
+      console.error('❌ CONTROLLER - Refresh token failed:', error.message);
+
+      if (error.message?.includes('Token invalide') || error.message?.includes('expiré')) {
+        throw new UnauthorizedException('Refresh token invalide ou expiré');
+      }
+
+      throw new UnauthorizedException('Erreur lors du renouvellement du token');
+    }
   }
 
   // ===== GESTION PROFIL UTILISATEUR =====

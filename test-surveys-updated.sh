@@ -11,7 +11,8 @@ echo "1️⃣ Connexion admin..."
 ADMIN_RESPONSE=$(curl -s -X POST "$API_BASE/auth/login" \
   -H "Content-Type: application/json" \
   -d '{
-    "login": "surveysadmin@test.com",
+    "login": "surveysadmin@test.com",0.
+    0
     "password": "AdminTest123!"
   }')
 

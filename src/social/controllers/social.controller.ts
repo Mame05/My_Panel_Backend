@@ -195,4 +195,62 @@ export class SocialController {
     const userId = this.extractUserId(user); // ✅ Extraction ID
     return this.socialFeedService.getPersonalizedRecommendations(userId, limit);
   }
+
+
+  @Get('comments/all')
+  @ApiOperation({
+    summary: 'Récupérer tous les commentaires',
+    description: 'Récupérer tous les commentaires de la plateforme avec pagination'
+  })
+  @ApiQuery({
+    name: 'limit',
+    required: false,
+    description: 'Nombre de commentaires (défaut: 50, max: 200)'
+  })
+  @ApiQuery({
+    name: 'offset',
+    required: false,
+    description: 'Décalage pour pagination'
+  })
+  @ApiQuery({
+    name: 'target_type',
+    required: false,
+    description: 'Filtrer par type de cible'
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Liste de tous les commentaires'
+  })
+  async getAllComments(
+    @Query('limit', new ParseIntPipe({ optional: true })) limit = 50,
+    @Query('offset', new ParseIntPipe({ optional: true })) offset = 0,
+    @Query('target_type') targetType?: string,
+  ): Promise<{
+    comments: any[];
+    total: number;
+    hasMore: boolean;
+    pagination: {
+      limit: number;
+      offset: number;
+      totalPages: number;
+      currentPage: number;
+    };
+  }> {
+    return this.socialAnalyticsService.getAllComments(limit, offset, targetType);
+  }
+
+  @Get('content/with-comments')
+  @ApiOperation({
+    summary: 'Récupérer le contenu avec commentaires',
+    description: 'Récupérer tous les types de contenu qui ont des commentaires'
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Liste du contenu avec ses commentaires'
+  })
+  async getContentWithComments(): Promise<any[]> {
+    return this.socialAnalyticsService.getContentWithComments();
+  }
+
+
 }

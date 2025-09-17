@@ -46,6 +46,8 @@ import { RBACGuard } from '../guards/rbac.guard';  // ✅ Votre guard existant
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 
+import { ParseBoolPipe } from '@nestjs/common';
+
 @ApiTags('📋 Surveys Management')
 @Controller('surveys')
 @UseGuards(JwtAuthGuard)  // ✅ Guard JWT de base pour toutes les routes
@@ -189,6 +191,20 @@ export class SurveysController {
     const userId = user.sub || user.userId || user.id;
     return this.surveysService.getUserResponseStats(userId);
   }
+
+
+  @Get('statistics')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Statistiques générales des sondages',
+    description: 'Vue d\'ensemble des statistiques de tous les sondages (Admin/Moderator)'
+  })
+  async getStatistics() {
+    return this.surveysService.getGeneralStatistics();
+  }
+
+
 
   @Get(':id')
   @UseGuards(RBACGuard)  // ✅ Votre guard RBAC
@@ -671,4 +687,241 @@ export class SurveysController {
   async pauseSurvey(@Param('id', ParseIntPipe) surveyId: number) {
     return this.surveysService.update(surveyId, { status: SurveyStatus.PAUSED });  // ✅ Utiliser l'enum
   }
+
+
+// AJOUT dans surveys.controller.ts
+// Placez cet endpoint après getMyResponse (ligne ~340)
+
+  @Get(':id/responses')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer toutes les réponses d\'un sondage',
+    description: 'Liste paginée de toutes les réponses avec les données utilisateurs (Admin/Moderator)'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page (défaut: 1)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Limite par page (défaut: 10)' })
+  @ApiQuery({ name: 'status', required: false, enum: ['completed', 'in_progress', 'abandoned'], description: 'Filtrer par statut' })
+  @ApiQuery({ name: 'search', required: false, type: String, description: 'Rechercher dans nom, prénom, email' })
+  @ApiQuery({ name: 'include_user', required: false, type: Boolean, description: 'Inclure les infos utilisateur (défaut: true)' })
+  @ApiResponse({
+    status: 200,
+    description: 'Liste des réponses avec pagination',
+    schema: {
+      example: {
+        data: [
+          {
+            id: 1,
+            user_id: 42,
+            survey_id: 1,
+            status: "completed",
+            response_data: {
+              "q1": "Très satisfait",
+              "q2": 5,
+              "q3": ["option1", "option3"]
+            },
+            completion_percent: 1.0,
+            started_at: "2024-01-15T09:00:00Z",
+            completed_at: "2024-01-15T09:08:30Z",
+            duration_seconds: 510,
+            quality_score: 0.92,
+            xp_awarded: 20,
+            points_awarded: 100,
+            user: {
+              id: 42,
+              firstname: "Marie",
+              lastname: "Dupont",
+              email: "marie.dupont@email.com",
+              gender: "F",
+              city: "Dakar",
+              country: {
+                name: "Sénégal",
+                code: "SN"
+              }
+            }
+          }
+        ],
+        pagination: {
+          page: 1,
+          limit: 10,
+          total: 157,
+          totalPages: 16
+        },
+        stats: {
+          totalResponses: 157,
+          avgQualityScore: 0.85,
+          avgDurationMinutes: 8,
+          avgCompletion: 0.92
+        }
+      }
+    }
+  })
+  async getSurveyResponses(
+    @Param('id', ParseIntPipe) surveyId: number,
+    @Query('page', new ParseIntPipe({ optional: true })) page?: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('status') status?: 'completed' | 'in_progress' | 'abandoned',
+    @Query('search') search?: string,
+    @Query('include_user', new ParseBoolPipe({ optional: true })) includeUser?: boolean
+  ) {
+    return this.surveysService.getSurveyResponses(
+      surveyId,
+      page || 1,
+      limit || 10,
+      status,
+      search,
+      includeUser !== false // Par défaut true
+    );
+  }
+
+
+  @Get(':surveyId/responses/:responseId')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer une réponse spécifique',
+    description: 'Détails complets d\'une réponse individuelle (Admin/Moderator)'
+  })
+  @ApiParam({ name: 'surveyId', type: 'number', description: 'ID du sondage' })
+  @ApiParam({ name: 'responseId', type: 'number', description: 'ID de la réponse' })
+  @ApiResponse({
+    status: 200,
+    description: 'Détails de la réponse',
+    schema: {
+      example: {
+        id: 123,
+        user_id: 42,
+        survey_id: 1,
+        status: "completed",
+        response_data: {
+          "q1": "Très satisfait",
+          "q2": 5,
+          "q3": ["option1", "option3"],
+          "q4": {
+            "row1": "column2",
+            "row2": "column1"
+          }
+        },
+        completion_percent: 1.0,
+        started_at: "2024-01-15T09:00:00Z",
+        completed_at: "2024-01-15T09:08:30Z",
+        duration_seconds: 510,
+        quality_score: 0.92,
+        xp_awarded: 20,
+        points_awarded: 100,
+        session_data: {
+          started_at: "2024-01-15T09:00:00Z",
+          device_info: {
+            browser: "Chrome",
+            os: "Windows 10"
+          }
+        },
+        user: {
+          id: 42,
+          firstname: "Marie",
+          lastname: "Dupont",
+          email: "marie.dupont@email.com"
+        }
+      }
+    }
+  })
+  async getSingleResponse(
+    @Param('surveyId', ParseIntPipe) surveyId: number,
+    @Param('responseId', ParseIntPipe) responseId: number
+  ) {
+    return this.surveysService.getSingleResponse(surveyId, responseId);
+  }
+
+
+
+  // ================================================================
+// AJOUTER CET ENDPOINT DANS surveys.controller.ts
+// Après l'endpoint getSurveyResponses (vers ligne 570)
+// ================================================================
+
+  @Get('responses/all')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Récupérer toutes les réponses de tous les sondages',
+    description: 'Vue globale de toutes les réponses pour gestion centralisée (Admin)'
+  })
+  @ApiQuery({ name: 'page', required: false, type: Number, description: 'Page (défaut: 1)' })
+  @ApiQuery({ name: 'limit', required: false, type: Number, description: 'Limite par page (défaut: 20)' })
+  @ApiQuery({ name: 'survey_ids', required: false, type: String, description: 'IDs des sondages séparés par virgule' })
+  @ApiQuery({ name: 'status', required: false, enum: ['completed', 'in_progress', 'abandoned'] })
+  @ApiQuery({ name: 'quality_min', required: false, type: Number, description: 'Score qualité minimum' })
+  @ApiQuery({ name: 'validation', required: false, enum: ['valid', 'invalid', 'pending'] })
+  @ApiQuery({ name: 'device_type', required: false, type: String })
+  @ApiQuery({ name: 'date_from', required: false, type: String, format: 'date-time' })
+  @ApiQuery({ name: 'date_to', required: false, type: String, format: 'date-time' })
+  @ApiQuery({ name: 'search', required: false, type: String })
+  @ApiQuery({ name: 'sort', required: false, enum: ['started_at', 'quality_score', 'duration_seconds', 'points_awarded'] })
+  @ApiQuery({ name: 'order', required: false, enum: ['asc', 'desc'] })
+  @ApiQuery({ name: 'include_user', required: false, type: Boolean })
+  @ApiQuery({ name: 'include_survey', required: false, type: Boolean })
+  async getAllResponses(
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20,
+    @Query('survey_ids') surveyIds?: string,
+    @Query('status') status?: 'completed' | 'in_progress' | 'abandoned',
+    @Query('quality_min', new ParseIntPipe({ optional: true })) qualityMin?: number,
+    @Query('validation') validation?: 'valid' | 'invalid' | 'pending',
+    @Query('device_type') deviceType?: string,
+    @Query('date_from') dateFrom?: string,
+    @Query('date_to') dateTo?: string,
+    @Query('search') search?: string,
+    @Query('sort') sort: string = 'started_at',
+    @Query('order') order: 'asc' | 'desc' = 'desc',
+    @Query('include_user', new ParseBoolPipe({ optional: true })) includeUser: boolean = true,
+    @Query('include_survey', new ParseBoolPipe({ optional: true })) includeSurvey: boolean = true
+  ) {
+    return this.surveysService.getAllResponses({
+      page,
+      limit,
+      surveyIds: surveyIds ? surveyIds.split(',').map(id => parseInt(id.trim())) : undefined,
+      status,
+      qualityMin,
+      validation,
+      deviceType,
+      dateFrom,
+      dateTo,
+      search,
+      sort,
+      order,
+      includeUser,
+      includeSurvey
+    });
+  }
+
+  @Patch(':surveyId/responses/:responseId/validate')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Valider ou invalider une réponse',
+    description: 'Marquer une réponse comme valide ou invalide (Admin)'
+  })
+  @ApiParam({ name: 'surveyId', type: 'number' })
+  @ApiParam({ name: 'responseId', type: 'number' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        is_valid: { type: 'boolean', description: 'true pour valider, false pour invalider' }
+      },
+      required: ['is_valid']
+    }
+  })
+  async validateResponse(
+    @Param('surveyId', ParseIntPipe) surveyId: number,
+    @Param('responseId', ParseIntPipe) responseId: number,
+    @Body('is_valid', ParseBoolPipe) isValid: boolean
+  ) {
+    return this.surveysService.validateSurveyResponse(surveyId, responseId, isValid);
+  }
+
+
+
 }

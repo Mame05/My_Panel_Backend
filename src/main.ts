@@ -5,6 +5,14 @@ import { ValidationPipe } from '@nestjs/common';
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
+
+  // 1) Activer CORS pour Angular en dev
+  app.enableCors({
+    origin: '*',    // ou '*' pour autoriser toutes les origines
+    methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
+    credentials: true,                  // si vous utilisez les cookies / sessions
+  });
+
   // ✅ VALIDATION GLOBALE STRICTE
   app.useGlobalPipes(new ValidationPipe({
     transform: true,

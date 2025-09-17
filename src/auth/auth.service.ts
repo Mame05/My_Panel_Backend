@@ -425,9 +425,11 @@ export class AuthService {
   }
 
   /**
-   * Récupérer le profil complet de l'utilisateur
+   * Récupérer le profil complet de l'utilisateur - VERSION CORRIGÉE
    */
   async getProfile(userId: number) {
+    console.log('🔍 AUTH SERVICE - Getting profile for user:', userId);
+
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
@@ -444,7 +446,9 @@ export class AuthService {
                     id: true,
                     key: true,
                     resource: true,
-                    name: true
+                    name: true,
+                    description: true,
+                    is_active: true
                   }
                 }
               }
@@ -474,15 +478,61 @@ export class AuthService {
       throw new NotFoundException('Utilisateur non trouvé');
     }
 
+    console.log('✅ AUTH SERVICE - User found:', {
+      userId: user.id,
+      email: user.email,
+      role: user.role?.key,
+      permissionsCount: user.role?.permissions?.length || 0
+    });
+
+    // 🔧 FIX : Extraire les permissions comme avant mais AUSSI les garder dans role
     const permissions = this.extractUserPermissions(user.role);
+
+    console.log('🔑 AUTH SERVICE - Extracted permissions:', {
+      permissionsArray: permissions,
+      rolePermissionsCount: user.role?.permissions?.length || 0
+    });
 
     // Exclure le mot de passe et autres données sensibles
     const { password_hash, device_fingerprint_id, registration_ip, ...userProfile } = user;
 
-    return {
+    // 🎯 FORMAT CORRIGÉ - Inclure les permissions dans ROLE ET en array
+    const response = {
       ...userProfile,
-      phone: user.phone || undefined, // Correction: null -> undefined
+      phone: user.phone || undefined,
+
+      // 🔑 PERMISSIONS EN ARRAY (pour compatibilité)
       permissions,
+
+      // 🔑 RÔLE AVEC PERMISSIONS FORMATÉES (pour votre frontend Angular)
+      role: user.role ? {
+        id: user.role.id,
+        name: user.role.name,
+        key: user.role.key,
+        // 🎯 PERMISSIONS DANS LE RÔLE - FORMAT EXACT ATTENDU PAR ANGULAR
+        permissions: user.role.permissions?.map(rolePermission => ({
+          id: rolePermission.id,
+          role_id: rolePermission.role_id,
+          permission_id: rolePermission.permission_id,
+          can_create: rolePermission.can_create,
+          can_read: rolePermission.can_read,
+          can_update: rolePermission.can_update,
+          can_delete: rolePermission.can_delete,
+          can_export: rolePermission.can_export,
+          can_approve: rolePermission.can_approve,
+          can_publish: rolePermission.can_publish,
+          is_active: rolePermission.is_active,
+          permission: {
+            id: rolePermission.permission.id,
+            name: rolePermission.permission.name,
+            key: rolePermission.permission.key,
+            resource: rolePermission.permission.resource,
+            description: rolePermission.permission.description,
+            is_active: rolePermission.permission.is_active
+          }
+        })) || []
+      } : null,
+
       stats: {
         surveys_completed: user._count.user_surveys,
         payments_completed: user._count.payment_requests,
@@ -490,6 +540,16 @@ export class AuthService {
         badges_count: user.user_badges.length
       }
     };
+
+    console.log('📤 AUTH SERVICE - Response formatted:', {
+      userId: response.id,
+      email: response.email,
+      role: response.role?.key,
+      permissionsInArray: response.permissions.length,
+      permissionsInRole: response.role?.permissions?.length || 0
+    });
+
+    return response;
   }
 
   /**
@@ -707,55 +767,224 @@ export class AuthService {
     return { message: 'Mot de passe réinitialisé avec succès' };
   }
 
-  /**
-   * Rafraîchir le token d'accès
-   */
+
   async refreshToken(refreshToken: string, request?: Request) {
+    console.log('🔄 SERVICE - Starting refresh token process');
+    console.log('🔄 SERVICE - Refresh token preview:', refreshToken?.substring(0, 50) + '...');
+
     try {
-      // Vérifier le refresh token
+      // 1. Vérifier le refresh token avec le bon secret
+      const refreshSecret = this.configService.get<string>('JWT_REFRESH_SECRET') ||
+        this.configService.get<string>('JWT_SECRET');
+
+      console.log('🔐 SERVICE - Using refresh secret for verification');
+
       const payload = this.jwtService.verify(refreshToken, {
-        secret: this.configService.get<string>('JWT_REFRESH_SECRET') || this.configService.get<string>('JWT_SECRET')
+        secret: refreshSecret
       });
 
-      // Vérifier que c'est bien un refresh token
+      console.log('✅ SERVICE - Token payload verified:', {
+        sub: payload.sub,
+        type: payload.type,
+        email: payload.email,
+        role: payload.role
+      });
+
+      // 2. Vérifier que c'est bien un refresh token
       if (payload.type !== 'refresh') {
-        throw new UnauthorizedException('Token invalide');
+        console.error('❌ SERVICE - Invalid token type:', payload.type);
+        throw new UnauthorizedException('Type de token invalide');
       }
 
-      // Récupérer l'utilisateur
+      // 3. Récupérer l'utilisateur complet avec rôle et permissions
+      console.log('🔍 SERVICE - Fetching user with ID:', payload.sub);
+
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
-        include: { role: true }
+        include: {
+          role: {
+            include: {
+              permissions: {
+                where: { is_active: true },
+                include: {
+                  permission: {
+                    select: {
+                      id: true,
+                      key: true,
+                      resource: true,
+                      name: true,
+                      description: true,
+                      is_active: true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       });
 
-      if (!user || user.status !== 'active') {
-        throw new UnauthorizedException('Utilisateur invalide ou inactif');
+      if (!user) {
+        console.error('❌ SERVICE - User not found:', payload.sub);
+        throw new UnauthorizedException('Utilisateur non trouvé');
       }
 
-      // Générer de nouveaux tokens
-      const tokenId = uuidv4();
-      const tokens = await this.generateTokens(user, tokenId);
+      if (user.status !== 'active') {
+        console.error('❌ SERVICE - User not active:', user.status);
+        throw new UnauthorizedException('Utilisateur inactif ou suspendu');
+      }
 
-      return {
+      console.log('✅ SERVICE - User found and active:', {
+        id: user.id,
+        email: user.email,
+        status: user.status,
+        role: user.role?.key
+      });
+
+      // 4. Vérifier si l'ancienne session existe et la mettre à jour
+      if (payload.tokenId) {
+        console.log('🔄 SERVICE - Updating session activity for token:', payload.tokenId);
+
+        await this.prisma.userSession.updateMany({
+          where: {
+            token_id: payload.tokenId,
+            user_id: user.id,
+            is_active: true
+          },
+          data: {
+            last_activity: new Date()
+          }
+        });
+      }
+
+      // 5. Générer de nouveaux tokens avec nouveau tokenId
+      const newTokenId = uuidv4();
+      console.log('🔑 SERVICE - Generating new tokens with ID:', newTokenId);
+
+      const tokens = await this.generateTokens(user, newTokenId);
+
+      // 6. Créer une nouvelle session si on a les infos de la requête
+      if (request) {
+        const clientInfo = this.extractClientInfo(request);
+
+        console.log('📝 SERVICE - Creating new session');
+
+        await this.prisma.userSession.create({
+          data: {
+            user_id: user.id,
+            token_id: newTokenId,
+            ip_address: clientInfo.ip_address,
+            user_agent: clientInfo.user_agent,
+            device_type: clientInfo.device_type || 'unknown',
+            browser: clientInfo.browser || 'unknown',
+            os: clientInfo.os || 'unknown',
+            country: clientInfo.country,
+            city: clientInfo.city,
+            is_active: true,
+            login_at: new Date(), // Nouveau login via refresh
+            last_activity: new Date()
+          }
+        });
+
+        // Log événement de refresh
+        await this.securityService.logEvent({
+          user_id: user.id,
+          event_type: 'token_refreshed',
+          severity: 'low',
+          description: 'Token d\'accès renouvelé',
+          ip_address: clientInfo.ip_address,
+          user_agent: clientInfo.user_agent,
+          metadata: {
+            old_token_id: payload.tokenId,
+            new_token_id: newTokenId
+          }
+        });
+      }
+
+      // 7. Formater la réponse exactement comme le login
+      const response = {
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
-        expiresIn: 24 * 60 * 60, // 24 heures
+        expiresIn: tokens.expiresIn,
         user: {
           id: user.id,
           email: user.email,
           firstname: user.firstname,
           lastname: user.lastname,
-          role: user.role?.name || 'user'
+          phone: user.phone || undefined,
+          gender: user.gender || undefined,
+          birthDate: user.birth_date?.toISOString(),
+          xp: user.xp,
+          level: user.level,
+          availablePoints: user.available_points,
+          status: user.status,
+          emailVerified: user.email_verified,
+          phoneVerified: user.phone_verified,
+          role: user.role ? {
+            id: user.role.id,
+            name: user.role.name,
+            key: user.role.key,
+            // ✅ INCLURE LES PERMISSIONS FORMATÉES
+            permissions: user.role.permissions?.map(rolePermission => ({
+              id: rolePermission.id,
+              role_id: rolePermission.role_id,
+              permission_id: rolePermission.permission_id,
+              can_create: rolePermission.can_create,
+              can_read: rolePermission.can_read,
+              can_update: rolePermission.can_update,
+              can_delete: rolePermission.can_delete,
+              can_export: rolePermission.can_export,
+              can_approve: rolePermission.can_approve,
+              can_publish: rolePermission.can_publish,
+              is_active: rolePermission.is_active,
+              permission: {
+                id: rolePermission.permission.id,
+                name: rolePermission.permission.name,
+                key: rolePermission.permission.key,
+                resource: rolePermission.permission.resource,
+                description: rolePermission.permission.description,
+                is_active: rolePermission.permission.is_active
+              }
+            })) || []
+          } : undefined,
+          createdAt: user.created_at,
+          lastLoginAt: user.last_login_at || undefined
         }
       };
 
+      console.log('✅ SERVICE - Refresh token completed successfully:', {
+        userId: user.id,
+        email: user.email,
+        hasNewAccessToken: !!response.accessToken,
+        hasNewRefreshToken: !!response.refreshToken,
+        permissionsCount: user.role?.permissions?.length || 0
+      });
+
+      return response;
+
     } catch (error) {
-      if (error.name === 'JsonWebTokenError' || error.name === 'TokenExpiredError') {
-        throw new UnauthorizedException('Token invalide ou expiré');
+      console.error('❌ SERVICE - Refresh token error:', error);
+
+      // Gestion spécifique des erreurs JWT
+      if (error.name === 'JsonWebTokenError') {
+        throw new UnauthorizedException('Token invalide - signature incorrecte');
+      } else if (error.name === 'TokenExpiredError') {
+        throw new UnauthorizedException('Refresh token expiré - reconnexion requise');
+      } else if (error.name === 'NotBeforeError') {
+        throw new UnauthorizedException('Token pas encore valide');
       }
-      throw error;
+
+      // Re-throw les erreurs d'autorisation
+      if (error instanceof UnauthorizedException) {
+        throw error;
+      }
+
+      // Autres erreurs
+      console.error('❌ SERVICE - Unexpected refresh token error:', error);
+      throw new UnauthorizedException('Erreur interne lors du renouvellement du token');
     }
   }
+
 
   /**
    * Déconnexion avec fin de session
