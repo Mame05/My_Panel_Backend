@@ -19,6 +19,7 @@ import { SocialModule } from './social/social.module';
 import { RbacModule } from './rbac/rbac.module';
 import { SecurityModule } from './security/security.module';
 import { DashboardModule } from './dashboard/dashboard.module';
+import { PaymentModule } from './payments/payment.module';
 // import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
@@ -55,7 +56,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
     RbacModule,
     SecurityModule, // Ajouter ici
     DashboardModule,
-    // PaymentsModule, // ← À ajouter plus tard
+    PaymentModule,
     // AdminModule, // ← À ajouter plus tard
 
 

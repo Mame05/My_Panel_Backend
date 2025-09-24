@@ -51,6 +51,7 @@
     "@nestjs/swagger": "^11.2.0",
     "@prisma/client": "^6.12.0",
     "@types/ua-parser-js": "^0.7.39",
+    "axios": "^1.12.2",
     "bcryptjs": "^3.0.2",
     "bull": "^4.16.5",
     "cache-manager": "^7.2.0",
@@ -58,6 +59,7 @@
     "class-validator": "^0.14.2",
     "date-fns": "^4.1.0",
     "dotenv": "^17.2.0",
+    "exceljs": "^4.4.0",
     "jsonwebtoken": "^9.0.2",
     "mysql2": "^3.14.2",
     "passport": "^0.7.0",
@@ -67,7 +69,8 @@
     "rxjs": "^7.8.1",
     "swagger-ui-express": "^5.0.1",
     "ua-parser-js": "^2.0.4",
-    "uuid": "^11.1.0"
+    "uuid": "^11.1.0",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -82,6 +85,7 @@
     "@types/express": "^5.0.0",
     "@types/jest": "^29.5.14",
     "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.0.0",
     "@types/node": "^22.16.4",
     "@types/supertest": "^6.0.2",
     "@types/uuid": "^10.0.0",

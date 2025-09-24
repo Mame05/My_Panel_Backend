@@ -637,87 +637,71 @@ export class DashboardService {
     };
   }
 
+// dashboard.service.ts - Méthode getUserSegmentation()
   async getUserSegmentation() {
-    // Segmentation par niveau
-    const byLevel = await this.prisma.user.groupBy({
-      by: ['level'],
-      _count: true,
-      _avg: {
-        total_points: true,
-        xp: true
-      }
+    // Par activité
+    const byActivity = await this.prisma.$queryRaw<any[]>`
+    SELECT 
+      CASE 
+        WHEN last_login_at > NOW() - INTERVAL '7 days' THEN 'active'
+        WHEN last_login_at > NOW() - INTERVAL '30 days' THEN 'inactive'
+        ELSE 'dormant'
+      END as segment,
+      COUNT(*)::int as count
+    FROM users
+    GROUP BY segment
+  `;
+
+    // Par niveau
+    const byLevel = await this.prisma.$queryRaw<any[]>`
+    SELECT 
+      level,
+      COUNT(*)::int as count,
+      AVG(total_points)::float as avg_points,
+      AVG(xp)::float as avg_xp
+    FROM users
+    GROUP BY level
+    ORDER BY level
+  `;
+
+    // Par pays
+    const byCountry = await this.prisma.$queryRaw<any[]>`
+    SELECT 
+      c.name as country,
+      COUNT(u.id)::int as count,
+      AVG(u.total_points)::float as avg_points
+    FROM users u
+    LEFT JOIN countries c ON u.country_id = c.id
+    GROUP BY c.name
+    ORDER BY count DESC
+    LIMIT 10
+  `;
+
+    // Formater les résultats
+    const formattedByActivity = {
+      active: 0,
+      inactive: 0,
+      dormant: 0
+    };
+
+    byActivity.forEach(item => {
+      formattedByActivity[item.segment as keyof typeof formattedByActivity] = Number(item.count);
     });
-
-    // Segmentation par activité
-    const now = new Date();
-    const [active, inactive, dormant] = await Promise.all([
-      this.prisma.user.count({
-        where: { last_login_at: { gte: subDays(now, 7) } }
-      }),
-      this.prisma.user.count({
-        where: {
-          last_login_at: {
-            gte: subDays(now, 30),
-            lt: subDays(now, 7)
-          }
-        }
-      }),
-      this.prisma.user.count({
-        where: { last_login_at: { lt: subDays(now, 30) } }
-      })
-    ]);
-
-    // Segmentation par pays
-    const byCountry = await this.prisma.user.groupBy({
-      by: ['country_id'],
-      _count: true,
-      orderBy: { _count: { id: 'desc' } },
-      take: 10
-    });
-
-    // Enrichir avec les noms de pays
-    const byCountryWithNames = await Promise.all(
-      byCountry.map(async (item) => {
-        const country = item.country_id
-          ? await this.prisma.country.findUnique({ where: { id: item.country_id } })
-          : null;
-        return {
-          country: country?.name || 'Unknown',
-          count: item._count
-        };
-      })
-    );
-
-    // Segmentation par valeur
-    const userValues = await this.prisma.$queryRaw<any[]>`
-      SELECT
-        CASE
-          WHEN total_points >= 50000 THEN 'high_value'
-          WHEN total_points >= 10000 THEN 'medium_value'
-          ELSE 'low_value'
-          END as segment,
-        COUNT(*) as count,
-        AVG(total_points) as avg_points
-      FROM users
-      GROUP BY segment
-    `;
 
     return {
+      by_activity: formattedByActivity,
       by_level: byLevel.map(item => ({
         level: item.level,
-        count: item._count,
-        avg_points: item._avg.total_points || 0,
-        avg_xp: item._avg.xp || 0,
-        category: this.getLevelCategory(item.level)
+        count: Number(item.count),
+        avg_points: Number(item.avg_points || 0),
+        avg_xp: Number(item.avg_xp || 0)
       })),
-      by_activity: {
-        active,
-        inactive,
-        dormant,
-        total: active + inactive + dormant
-      },
-      by_country: byCountryWithNames,
-      by_value: userValues
+      by_country: byCountry.map(item => ({
+        country: item.country || 'Non spécifié',
+        count: Number(item.count),
+        avg_points: Number(item.avg_points || 0)
+      })),
+      total_users: await this.prisma.user.count()
     };
   }
 
@@ -779,53 +763,120 @@ export class DashboardService {
     return { cohorts };
   }
 
+// dashboard.service.ts - Méthode getUserValue() CORRIGÉE
   async getUserValue() {
-    // Valeur totale et moyenne
-    const valueMetrics = await this.prisma.user.aggregate({
-      _sum: {
-        total_points: true,
-        available_points: true
-      },
-      _avg: {
-        total_points: true
-      },
-      _count: true
-    });
+    // Totaux des points
+    const pointsStats = await this.prisma.$queryRaw<any[]>`
+      SELECT
+        SUM(total_points)::float as total_earned,
+        SUM(available_points)::float as total_available,
+        AVG(total_points)::float as avg_per_user,
+        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_points)::float as median_points
+      FROM users
+    `;
 
-    // Distribution de la valeur
-    const valueDistribution = await this.prisma.$queryRaw<any[]>`
+    // Distribution des points par tranche - CORRECTION
+    const distribution = await this.prisma.$queryRaw<any[]>`
       SELECT
         CASE
           WHEN total_points = 0 THEN '0'
-          WHEN total_points < 1000 THEN '1-999'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
           WHEN total_points < 5000 THEN '1000-4999'
-          WHEN total_points < 10000 THEN '5000-9999'
-          WHEN total_points < 50000 THEN '10000-49999'
-          ELSE '50000+'
-          END as range,
-        COUNT(*) as count
+          ELSE '5000+'
+          END as points_range,
+        COUNT(*)::int as count,
+      AVG(total_points)::float as avg_points
       FROM users
-      GROUP BY range
+      GROUP BY
+        CASE
+        WHEN total_points = 0 THEN '0'
+        WHEN total_points < 100 THEN '1-99'
+        WHEN total_points < 500 THEN '100-499'
+        WHEN total_points < 1000 THEN '500-999'
+        WHEN total_points < 5000 THEN '1000-4999'
+        ELSE '5000+'
+      END
       ORDER BY
-        CASE range
-        WHEN '0' THEN 1
-        WHEN '1-999' THEN 2
-        WHEN '1000-4999' THEN 3
-        WHEN '5000-9999' THEN 4
-        WHEN '10000-49999' THEN 5
+      CASE 
+        WHEN CASE
+          WHEN total_points = 0 THEN '0'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
+          WHEN total_points < 5000 THEN '1000-4999'
+          ELSE '5000+'
+      END = '0' THEN 1
+        WHEN CASE
+          WHEN total_points = 0 THEN '0'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
+          WHEN total_points < 5000 THEN '1000-4999'
+          ELSE '5000+'
+      END = '1-99' THEN 2
+        WHEN CASE
+          WHEN total_points = 0 THEN '0'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
+          WHEN total_points < 5000 THEN '1000-4999'
+          ELSE '5000+'
+      END = '100-499' THEN 3
+        WHEN CASE
+          WHEN total_points = 0 THEN '0'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
+          WHEN total_points < 5000 THEN '1000-4999'
+          ELSE '5000+'
+      END = '500-999' THEN 4
+        WHEN CASE
+          WHEN total_points = 0 THEN '0'
+          WHEN total_points < 100 THEN '1-99'
+          WHEN total_points < 500 THEN '100-499'
+          WHEN total_points < 1000 THEN '500-999'
+          WHEN total_points < 5000 THEN '1000-4999'
+          ELSE '5000+'
+      END = '1000-4999' THEN 5
         ELSE 6
       END
     `;
 
-    // LTV en points (basé sur l'historique)
-    const ltv = await this.calculateLTV();
+    // LTV (Lifetime Value) basé sur les points gagnés
+    const ltv = await this.prisma.$queryRaw<any[]>`
+      SELECT
+        AVG(total_points)::float as avg_ltv,
+        PERCENTILE_CONT(0.25) WITHIN GROUP (ORDER BY total_points)::float as ltv_p25,
+      PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY total_points)::float as ltv_p50,
+        PERCENTILE_CONT(0.75) WITHIN GROUP (ORDER BY total_points)::float as ltv_p75,
+        PERCENTILE_CONT(0.95) WITHIN GROUP (ORDER BY total_points)::float as ltv_p95
+      FROM users
+      WHERE created_at < NOW() - INTERVAL '30 days'
+    `;
+
+    // Formatage des résultats
+    const stats = pointsStats[0] || {};
+    const ltvData = ltv[0] || {};
 
     return {
-      total_points_earned: valueMetrics._sum.total_points || 0,
-      total_points_available: valueMetrics._sum.available_points || 0,
-      avg_points_per_user: valueMetrics._avg.total_points || 0,
-      distribution: valueDistribution,
-      ltv_points: ltv
+      total_points_earned: Number(stats.total_earned || 0),
+      total_points_available: Number(stats.total_available || 0),
+      avg_points_per_user: Number(stats.avg_per_user || 0),
+      median_points: Number(stats.median_points || 0),
+      distribution: distribution.map(item => ({
+        range: item.points_range,
+        count: Number(item.count),
+        avg_points: Number(item.avg_points || 0)
+      })),
+      ltv_points: Number(ltvData.avg_ltv || 0),
+      ltv_percentiles: {
+        p25: Number(ltvData.ltv_p25 || 0),
+        p50: Number(ltvData.ltv_p50 || 0),
+        p75: Number(ltvData.ltv_p75 || 0),
+        p95: Number(ltvData.ltv_p95 || 0)
+      }
     };
   }
 
@@ -833,6 +884,7 @@ export class DashboardService {
   // 4. PAIEMENTS
   // ================================================================
 
+// dashboard.service.ts - Méthode getPaymentBacklog() CORRECTION DÉFINITIVE
   async getPaymentBacklog() {
     const now = new Date();
 
@@ -848,21 +900,46 @@ export class DashboardService {
       }
     });
 
-    // Âge des demandes en attente
+    // Formater les résultats en convertissant les BigInt
+    const formattedBacklog = backlog.map(item => ({
+      status: item.status,
+      _count: item._count,
+      _sum: {
+        amount_requested: Number(item._sum.amount_requested || 0)
+      },
+      _avg: {
+        amount_requested: Number(item._avg.amount_requested || 0)
+      }
+    }));
+
+    // Âge des demandes en attente - REQUÊTE SQL CORRIGÉE
     const pendingAge = await this.prisma.$queryRaw<any[]>`
+    WITH age_groups AS (
       SELECT
         CASE
-          WHEN requested_at >= ${subDays(now, 1)} THEN '< 24h'
-          WHEN requested_at >= ${subDays(now, 2)} THEN '24-48h'
-          WHEN requested_at >= ${subDays(now, 7)} THEN '2-7 days'
+          WHEN requested_at >= NOW() - INTERVAL '1 day' THEN '< 24h'
+          WHEN requested_at >= NOW() - INTERVAL '2 days' THEN '24-48h'
+          WHEN requested_at >= NOW() - INTERVAL '7 days' THEN '2-7 days'
           ELSE '> 7 days'
-          END as age_range,
-        COUNT(*) as count,
-        SUM(amount_requested) as total_amount
+        END as age_range,
+        amount_requested
       FROM payment_requests
       WHERE status = 'pending'
-      GROUP BY age_range
-    `;
+    )
+    SELECT
+      age_range,
+      COUNT(*)::int as count,
+      SUM(amount_requested)::float as total_amount
+    FROM age_groups
+    GROUP BY age_range
+    ORDER BY
+      CASE age_range
+        WHEN '< 24h' THEN 1
+        WHEN '24-48h' THEN 2
+        WHEN '2-7 days' THEN 3
+        ELSE 4
+      END
+  `;
 
     // Top demandeurs
     const topRequesters = await this.prisma.paymentRequest.groupBy({
@@ -874,7 +951,7 @@ export class DashboardService {
       take: 10
     });
 
-    // Enrichir avec les infos utilisateurs
+    // Enrichir avec les infos utilisateurs et convertir BigInt
     const topRequestersWithInfo = await Promise.all(
       topRequesters.map(async (item) => {
         const user = await this.prisma.user.findUnique({
@@ -889,74 +966,97 @@ export class DashboardService {
         return {
           user,
           requests_count: item._count,
-          total_amount: (item._sum.amount_requested || 0) / 100
+          total_amount: Number(item._sum.amount_requested || 0) / 100
         };
       })
     );
 
+    // Formater les résultats finaux
+    const formattedPendingAge = pendingAge.map(item => ({
+      age_range: item.age_range,
+      count: Number(item.count || 0),
+      total_amount: Number(item.total_amount || 0) / 100
+    }));
+
     return {
-      by_status: backlog,
-      pending_age_distribution: pendingAge,
+      by_status: formattedBacklog,
+      pending_age_distribution: formattedPendingAge,
       top_requesters: topRequestersWithInfo,
-      total_backlog: backlog
+      total_backlog: formattedBacklog
         .filter(b => b.status === 'pending' || b.status === 'processing')
-        .reduce((sum, b) => sum + (b._sum.amount_requested || 0), 0) / 100
+        .reduce((sum, b) => sum + b._sum.amount_requested, 0) / 100
     };
   }
 
+// dashboard.service.ts - Méthode getPaymentSLA() COMPLÈTE ET CORRIGÉE
   async getPaymentSLA() {
-    // SLA: Service Level Agreement - délais cibles
-    const SLA_TARGET_HOURS = 48;
+    const targetHours = 48; // SLA cible en heures
 
-    // Calcul des métriques SLA
-    const slaMetrics = await this.prisma.$queryRaw<any[]>`
-      SELECT
-        COUNT(*) as total,
-        COUNT(CASE
-                WHEN EXTRACT(EPOCH FROM (completed_at - requested_at))/3600 <= ${SLA_TARGET_HOURS}
-                  THEN 1
-          END) as within_sla,
-        PERCENTILE_CONT(0.5) WITHIN GROUP (
-          ORDER BY EXTRACT(EPOCH FROM (completed_at - requested_at))/3600
-        ) as median_hours,
-        PERCENTILE_CONT(0.9) WITHIN GROUP (
-        ORDER BY EXTRACT(EPOCH FROM (completed_at - requested_at))/3600
-        ) as p90_hours
-      FROM payment_requests
-      WHERE status = 'completed'
-        AND completed_at IS NOT NULL
-        AND requested_at >= ${subDays(new Date(), 30)}
-    `;
+    // Utiliser une requête SQL brute pour éviter les problèmes TypeScript
+    const completedPayments = await this.prisma.$queryRaw<any[]>`
+    SELECT requested_at, completed_at
+    FROM payment_requests
+    WHERE status = 'completed'
+      AND completed_at IS NOT NULL
+      AND requested_at IS NOT NULL
+  `;
 
-    // Requests dépassant le SLA
-    const breachedSLA = await this.prisma.paymentRequest.findMany({
+    // Calculer les métriques SLA
+    let withinSLA = 0;
+    let breachedSLA = 0;
+    const breachedRequests: any[] = [];
+
+    completedPayments.forEach(payment => {
+      if (payment.completed_at && payment.requested_at) {
+        const completedDate = new Date(payment.completed_at);
+        const requestedDate = new Date(payment.requested_at);
+        const processingHours = (completedDate.getTime() - requestedDate.getTime()) / (1000 * 60 * 60);
+
+        if (processingHours <= targetHours) {
+          withinSLA++;
+        } else {
+          breachedSLA++;
+          breachedRequests.push({
+            processing_hours: Math.round(processingHours * 10) / 10, // Arrondir à 1 décimale
+            requested_at: payment.requested_at,
+            completed_at: payment.completed_at
+          });
+        }
+      }
+    });
+
+    // Éviter la division par zéro
+    const totalProcessed = withinSLA + breachedSLA;
+    const slaComplianceRate = totalProcessed > 0 ? (withinSLA / totalProcessed) * 100 : 100;
+
+    // Paiements en cours qui risquent de dépasser le SLA
+    const atRisk = await this.prisma.paymentRequest.findMany({
       where: {
-        status: 'pending',
-        requested_at: { lte: subDays(new Date(), 2) }
+        status: 'processing',
+        requested_at: {
+          lte: new Date(Date.now() - (targetHours - 12) * 60 * 60 * 1000) // 12h avant la limite
+        }
       },
       select: {
         id: true,
-        amount_requested: true,
         requested_at: true,
         user: {
           select: {
-            firstname: true,
-            lastname: true,
             email: true
           }
         }
       },
-      orderBy: { requested_at: 'asc' },
-      take: 20
+      take: 10
     });
 
     return {
-      sla_target_hours: SLA_TARGET_HOURS,
-      metrics: slaMetrics[0] || {},
-      sla_compliance_rate: slaMetrics[0]
-        ? (slaMetrics[0].within_sla / slaMetrics[0].total) * 100
-        : 0,
-      breached_requests: breachedSLA
+      sla_target_hours: targetHours,
+      sla_compliance_rate: Math.round(slaComplianceRate * 100) / 100, // Arrondir à 2 décimales
+      within_sla_count: withinSLA,
+      breached_count: breachedSLA,
+      at_risk_count: atRisk.length,
+      breached_requests: breachedRequests.slice(0, 10),
+      at_risk_requests: atRisk
     };
   }
 
@@ -1176,31 +1276,55 @@ export class DashboardService {
   }
 
   async getUserFraudScores() {
-    // Distribution des scores de fraude
-    const scoreDistribution = await this.prisma.$queryRaw<any[]>`
-      SELECT
-        CASE
-          WHEN fraud_score < 0.2 THEN 'low'
-          WHEN fraud_score < 0.5 THEN 'medium'
-          WHEN fraud_score < 0.8 THEN 'high'
-          ELSE 'critical'
-          END as risk_level,
-        COUNT(*) as count,
-        AVG(fraud_score) as avg_score
-      FROM users
-      GROUP BY risk_level
-      ORDER BY
-        CASE risk_level
-        WHEN 'low' THEN 1
-        WHEN 'medium' THEN 2
-        WHEN 'high' THEN 3
-        ELSE 4
-      END
-    `;
+    // Option 1 : Récupérer tous les utilisateurs et filtrer après
+    const allUsers = await this.prisma.user.findMany({
+      select: {
+        fraud_score: true
+      }
+    });
 
-    // Top utilisateurs suspects
+    // Filtrer les utilisateurs avec fraud_score non null
+    const users = allUsers.filter(u => u.fraud_score !== null);
+
+    // Calculer la distribution manuellement
+    const distribution = {
+      low: { count: 0, total: 0 },
+      medium: { count: 0, total: 0 },
+      high: { count: 0, total: 0 },
+      critical: { count: 0, total: 0 }
+    };
+
+    users.forEach(user => {
+      const score = user.fraud_score || 0;
+      if (score < 0.2) {
+        distribution.low.count++;
+        distribution.low.total += score;
+      } else if (score < 0.5) {
+        distribution.medium.count++;
+        distribution.medium.total += score;
+      } else if (score < 0.8) {
+        distribution.high.count++;
+        distribution.high.total += score;
+      } else {
+        distribution.critical.count++;
+        distribution.critical.total += score;
+      }
+    });
+
+    // Formatter le résultat
+    const scoreDistribution = Object.entries(distribution).map(([level, data]) => ({
+      risk_level: level,
+      count: data.count,
+      avg_score: data.count > 0 ? data.total / data.count : 0
+    }));
+
+    // Top utilisateurs suspects - avec fraud_score >= 0.7
     const suspiciousUsers = await this.prisma.user.findMany({
-      where: { fraud_score: { gte: 0.7 } },
+      where: {
+        fraud_score: {
+          gte: 0.7
+        }
+      },
       select: {
         id: true,
         email: true,
@@ -1210,12 +1334,14 @@ export class DashboardService {
         verification_level: true,
         created_at: true
       },
-      orderBy: { fraud_score: 'desc' },
+      orderBy: {
+        fraud_score: 'desc'
+      },
       take: 20
     });
 
-    // Signalements qualité
-    const qualityFlags = await this.prisma.userSurvey.groupBy({
+    // Compter les utilisateurs avec problèmes de qualité
+    const qualityFlaggedUsersCount = await this.prisma.userSurvey.groupBy({
       by: ['user_id'],
       where: {
         OR: [
@@ -1224,16 +1350,16 @@ export class DashboardService {
           { is_valid: false }
         ]
       },
-      _count: true,
-      having: { user_id: { _count: { gt: 3 } } }
-    });
+      _count: true
+    }).then(results => results.filter(r => r._count > 3).length);
 
     return {
       distribution: scoreDistribution,
       suspicious_users: suspiciousUsers,
-      quality_flagged_users: qualityFlags.length
+      quality_flagged_users: qualityFlaggedUsersCount
     };
   }
+
 
   // ================================================================
   // 6. TEMPS RÉEL
