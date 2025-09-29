@@ -38,6 +38,7 @@
     "seed:rbac": "ts-node src/scripts/seed-rbac.ts",
     "setup:rbac": "node setup-modern-rbac.js"
   },
+  
   "dependencies": {
     "@nestjs/bull": "^11.0.2",
     "@nestjs/cache-manager": "^3.0.1",
