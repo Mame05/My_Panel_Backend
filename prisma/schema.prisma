@@ -130,7 +130,6 @@ model User {
   created_surveys  Survey[]         @relation("SurveyCreator")
   action_logs      ActionLog[] // Ajoutez aussi cette ligne
 
-
   @@index([email])
   @@index([status])
   @@index([country_id])
@@ -577,6 +576,10 @@ model PaymentRequest {
   // Relations
   user           User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
   payment_method PaymentMethod @relation(fields: [payment_method_id], references: [id])
+
+  // ✅ AJOUTER SEULEMENT CES 2 CHAMPS:
+  disburse_token String? @db.VarChar(255)
+  transaction_id String? @db.VarChar(255)
 
   @@index([user_id])
   @@index([payment_method_id])

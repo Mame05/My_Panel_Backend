@@ -31,6 +31,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { DashboardService } from './dashboard.service';
 import { User } from '@prisma/client';
 import { CacheTTL } from '@nestjs/common/cache';
+import { Public } from '../auth/decorators/public.decorator';
 
 // DTOs pour la documentation Swagger
 class PeriodQueryDto {
@@ -114,10 +115,11 @@ export class DashboardController {
     return this.dashboardService.getSecurityFraud(dateRange);
   }
 
+  @Public() // ⬅️ AJOUT
   @Get('overview/health')
-  @RequirePermissions('dashboard', ['read'])
+  @RequirePermissions('dashboard', ['read']) // (peut rester, il sera ignoré si @Public)
   @ApiOperation({ summary: 'Santé système' })
-  @CacheTTL(60) // Cache 1 minute seulement
+  @CacheTTL(60)
   async getSystemHealth() {
     return this.dashboardService.getSystemHealth();
   }
