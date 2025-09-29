@@ -7,11 +7,13 @@ import { Module } from '@nestjs/common';
 import { DashboardController } from './dashboard.controller';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { DashboardService } from './dashboard.service';
+import { PanelistDashboardController } from './panelist-dashboard.controller';
+import { PanelistDashboardService } from './panelist-dashboard.service';
 
 @Module({
   imports: [PrismaModule],
-  controllers: [DashboardController],
-  providers: [DashboardService],
-  exports: [DashboardService],
+  controllers: [DashboardController, PanelistDashboardController],
+  providers: [DashboardService, PanelistDashboardService],
+  exports: [DashboardService, PanelistDashboardService],
 })
 export class DashboardModule {}
