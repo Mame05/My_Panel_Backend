@@ -15,7 +15,9 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
-  ValidationPipe, Put,
+  ValidationPipe,
+  Put,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -686,6 +688,111 @@ export class SurveysController {
   @ApiResponse({ status: 200, description: 'Sondage suspendu' })
   async pauseSurvey(@Param('id', ParseIntPipe) surveyId: number) {
     return this.surveysService.update(surveyId, { status: SurveyStatus.PAUSED });  // ✅ Utiliser l'enum
+  }
+
+  @Post(':id/resume')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Réactiver un sondage en pause',
+    description: 'Repasser un sondage de "paused" à "active" (Admin/Super Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number' })
+  @ApiResponse({
+    status: 200,
+    description: 'Sondage réactivé',
+    schema: {
+      example: {
+        id: 1,
+        title: "Sondage Marketing",
+        status: "active",
+        updated_at: "2025-09-30T14:30:00Z"
+      }
+    }
+  })
+  @ApiResponse({ status: 400, description: 'Le sondage n\'est pas en pause' })
+  async resumeSurvey(@Param('id', ParseIntPipe) surveyId: number) {
+    // Vérifier que le sondage est bien en pause
+    const survey = await this.surveysService.findOne(surveyId);
+    if (survey.status !== 'paused') {
+      throw new BadRequestException('Le sondage doit être en pause pour être réactivé');
+    }
+
+    return this.surveysService.update(surveyId, {
+      status: SurveyStatus.ACTIVE
+    });
+  }
+
+  @Post(':id/deactivate')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Désactiver définitivement un sondage',
+    description: 'Archiver un sondage actif ou en pause (Admin/Super Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number' })
+  @ApiResponse({
+    status: 200,
+    description: 'Sondage désactivé',
+    schema: {
+      example: {
+        id: 1,
+        title: "Sondage Marketing",
+        status: "archived",
+        updated_at: "2025-09-30T14:30:00Z"
+      }
+    }
+  })
+  async deactivateSurvey(@Param('id', ParseIntPipe) surveyId: number) {
+    return this.surveysService.update(surveyId, {
+      status: SurveyStatus.ARCHIVED
+    });
+  }
+
+  @Patch(':id/toggle-status')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Toggle entre active et paused',
+    description: 'Bascule automatiquement entre actif et en pause (Admin/Super Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number' })
+  @ApiResponse({
+    status: 200,
+    description: 'Statut basculé',
+    schema: {
+      example: {
+        id: 1,
+        title: "Sondage Marketing",
+        status: "paused",
+        previous_status: "active",
+        updated_at: "2025-09-30T14:30:00Z"
+      }
+    }
+  })
+  async toggleStatus(@Param('id', ParseIntPipe) surveyId: number) {
+    const survey = await this.surveysService.findOne(surveyId);
+
+    let newStatus: SurveyStatus;
+    if (survey.status === 'active') {
+      newStatus = SurveyStatus.PAUSED;
+    } else if (survey.status === 'paused') {
+      newStatus = SurveyStatus.ACTIVE;
+    } else {
+      throw new BadRequestException(
+        `Impossible de basculer depuis le statut "${survey.status}". Seuls "active" et "paused" peuvent être basculés.`
+      );
+    }
+
+    const updated = await this.surveysService.update(surveyId, { status: newStatus });
+
+    return {
+      ...updated,
+      previous_status: survey.status
+    };
   }
 
 

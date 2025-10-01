@@ -26,6 +26,7 @@ import {
   UserResponseDto,
   TokensDto
 } from './dto/auth.dto';
+import { PasswordAdapterService } from './services/password-adapter.service';
 
 @Injectable()
 export class AuthService {
@@ -36,6 +37,7 @@ export class AuthService {
     private rbacService: RBACService,
     private securityService: SecurityService,
     private fraudDetectionService: FraudDetectionService,
+    private passwordAdapter: PasswordAdapterService,
   ) {}
 
   /**
@@ -44,37 +46,30 @@ export class AuthService {
   async login(loginDto: LoginDto, request: Request): Promise<AuthResponseDto> {
     const { login, password } = loginDto;
 
-    // Extraire les informations client (IP, User-Agent, Device, etc.)
+    // Infos client (IP, UA…)
     const clientInfo = this.extractClientInfo(request);
 
-    // Détecter si c'est un email ou téléphone
+    // Email ou Phone
     const isEmail = this.isValidEmail(login);
     const searchCriteria = isEmail
       ? { email: login }
       : { phone: this.normalizePhone(login) };
 
-    // Trouver l'utilisateur avec ses rôles et permissions
+    // Récup user + role/permissions
     const user = await this.prisma.user.findFirst({
       where: {
         ...searchCriteria,
-        status: { not: 'deleted' } // Exclure les utilisateurs supprimés
+        status: { not: 'deleted' }
       },
       include: {
-        country: {
-          select: { id: true, name: true, code: true }
-        },
+        country: { select: { id: true, name: true, code: true } },
         role: {
           include: {
             permissions: {
               where: { is_active: true },
               include: {
                 permission: {
-                  select: {
-                    id: true,
-                    key: true,
-                    resource: true,
-                    name: true
-                  }
+                  select: { id: true, key: true, resource: true, name: true }
                 }
               }
             }
@@ -84,7 +79,6 @@ export class AuthService {
     });
 
     if (!user) {
-      // Enregistrer tentative de connexion sur compte inexistant
       await this.securityService.logEvent({
         user_id: undefined,
         event_type: 'login_attempt_unknown_user',
@@ -96,10 +90,9 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants incorrects');
     }
 
-    // ✅ PROTECTION BRUTEFORCE - Vérifier si le compte est verrouillé
+    // Compte verrouillé ?
     if (user.account_locked_until && new Date() < user.account_locked_until) {
       const lockTimeRemaining = Math.ceil((user.account_locked_until.getTime() - Date.now()) / (1000 * 60));
-
       await this.securityService.logEvent({
         user_id: user.id,
         event_type: 'login_attempt_locked_account',
@@ -108,48 +101,40 @@ export class AuthService {
         ip_address: clientInfo.ip_address,
         user_agent: clientInfo.user_agent
       });
-
       throw new UnauthorizedException(`Compte temporairement verrouillé. Réessayez dans ${lockTimeRemaining} minutes.`);
     }
 
-    // Vérifier le statut du compte
     if (['suspended', 'banned'].includes(user.status)) {
       throw new UnauthorizedException(`Compte ${user.status}. Contactez l'administration.`);
     }
-
     if (user.status === 'inactive') {
       throw new UnauthorizedException('Compte inactif. Vérifiez votre email pour l\'activer.');
     }
 
-    // Vérifier le mot de passe
-    const isPasswordValid = await this.validatePassword(password, user.password_hash);
+    // ✅ Vérification password via PasswordAdapterService
+    const isPasswordValid = await this.passwordAdapter.compare(password, user.password_hash);
 
     if (!isPasswordValid) {
-      // Incrémenter les tentatives échouées
+      // échec: incrémente le compteur
       const updatedUser = await this.prisma.user.update({
         where: { id: user.id },
-        data: {
-          failed_login_attempts: { increment: 1 }
-        },
+        data: { failed_login_attempts: { increment: 1 } },
         select: { failed_login_attempts: true }
       });
 
-      // ✅ PROTECTION BRUTEFORCE - Verrouiller le compte après 5 tentatives
+      // lock après 5 tentatives
       if (updatedUser.failed_login_attempts >= 5) {
-        const lockUntil = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
-
+        const lockUntil = new Date(Date.now() + 30 * 60 * 1000); // 30 min
         await this.prisma.user.update({
           where: { id: user.id },
-          data: {
-            account_locked_until: lockUntil
-          }
+          data: { account_locked_until: lockUntil }
         });
 
         await this.securityService.logEvent({
           user_id: user.id,
           event_type: 'account_locked_bruteforce',
           severity: 'critical',
-          description: `Compte verrouillé pour 30 minutes après ${updatedUser.failed_login_attempts} tentatives échouées`,
+          description: `Compte verrouillé 30 min après ${updatedUser.failed_login_attempts} tentatives`,
           ip_address: clientInfo.ip_address,
           user_agent: clientInfo.user_agent
         });
@@ -157,7 +142,6 @@ export class AuthService {
         throw new UnauthorizedException('Trop de tentatives échouées. Compte verrouillé pour 30 minutes.');
       }
 
-      // Enregistrer l'événement de sécurité
       await this.securityService.logEvent({
         user_id: user.id,
         event_type: 'login_failed_password',
@@ -170,20 +154,21 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants incorrects');
     }
 
-    // Connexion réussie - Reset les tentatives échouées ET déverrouiller le compte
+    // 🔁 Upgrade auto du hash si legacy ($2y$, cost trop faible, etc.)
+    await this.passwordAdapter.upgradeIfNeeded(user.id, user.password_hash, password);
+
+    // Reset tentatives + déverrouillage
     await this.prisma.user.update({
       where: { id: user.id },
       data: {
         failed_login_attempts: 0,
-        account_locked_until: null, // ✅ Déverrouiller le compte
+        account_locked_until: null,
         last_login_at: new Date()
       }
     });
 
-    // Générer un ID unique pour ce token/session
+    // Créer session
     const tokenId = uuidv4();
-
-    // Créer la session
     await this.prisma.userSession.create({
       data: {
         user_id: user.id,
@@ -201,13 +186,9 @@ export class AuthService {
       }
     });
 
-    // Extraire les permissions de l'utilisateur
-    const permissions = this.extractUserPermissions(user.role);
-
-    // Générer les tokens JWT avec l'ID de session
+    // Générer tokens
     const tokens = await this.generateTokens(user, tokenId);
 
-    // Log connexion réussie
     await this.securityService.logEvent({
       user_id: user.id,
       event_type: 'login_success',
@@ -215,10 +196,7 @@ export class AuthService {
       description: 'Connexion réussie',
       ip_address: clientInfo.ip_address,
       user_agent: clientInfo.user_agent,
-      metadata: {
-        login_method: isEmail ? 'email' : 'phone',
-        device_type: clientInfo.device_type
-      }
+      metadata: { login_method: isEmail ? 'email' : 'phone', device_type: clientInfo.device_type }
     });
 
     return {
@@ -237,11 +215,7 @@ export class AuthService {
         status: user.status,
         emailVerified: user.email_verified,
         phoneVerified: user.phone_verified,
-        role: user.role ? {
-          id: user.role.id,
-          name: user.role.name,
-          key: user.role.key
-        } : undefined,
+        role: user.role ? { id: user.role.id, name: user.role.name, key: user.role.key } : undefined,
         createdAt: user.created_at,
         lastLoginAt: user.last_login_at || undefined
       },
@@ -251,31 +225,19 @@ export class AuthService {
     };
   }
 
+
   /**
    * Inscription utilisateur avec détection de fraude
    */
   async register(registerDto: RegisterDto, request: Request): Promise<AuthResponseDto> {
     const {
-      email,
-      phone,
-      password,
-      firstname,
-      lastname,
-      countryId, // Correction: country_id -> countryId
-      referralCode, // Correction: referral_code -> referralCode
-      gender,
-      birthDate // Correction: birth_date -> birthDate
+      email, phone, password, firstname, lastname,
+      countryId, referralCode, gender, birthDate
     } = registerDto;
 
-    // Extraire les informations client
     const clientInfo = this.extractClientInfo(request);
 
-    // Analyse de fraude simplifiée
-    const fraudCheck = await this.fraudDetectionService.analyzeRegistrationFraud(
-      registerDto,
-      clientInfo
-    );
-
+    const fraudCheck = await this.fraudDetectionService.analyzeRegistrationFraud(registerDto, clientInfo);
     if (fraudCheck.recommendedAction === 'block') {
       await this.securityService.logEvent({
         user_id: undefined,
@@ -284,58 +246,34 @@ export class AuthService {
         description: `Inscription bloquée pour suspicion de fraude`,
         ip_address: clientInfo.ip_address,
         user_agent: clientInfo.user_agent,
-        metadata: {
-          fraudScore: fraudCheck.fraudScore,
-          reasons: fraudCheck.reasons,
-          email
-        }
+        metadata: { fraudScore: fraudCheck.fraudScore, reasons: fraudCheck.reasons, email }
       });
-
       throw new ConflictException('Inscription non autorisée pour des raisons de sécurité');
     }
 
-    // Normaliser le téléphone si fourni
     const normalizedPhone = phone ? this.normalizePhone(phone) : undefined;
 
-    // Vérifier si l'utilisateur existe déjà (email ou téléphone)
     const existingUser = await this.prisma.user.findFirst({
-      where: {
-        OR: [
-          { email },
-          ...(normalizedPhone ? [{ phone: normalizedPhone }] : [])
-        ]
-      },
+      where: { OR: [{ email }, ...(normalizedPhone ? [{ phone: normalizedPhone }] : [])] }
     });
-
     if (existingUser) {
       throw new ConflictException('Un utilisateur avec cet email ou téléphone existe déjà');
     }
 
-    // Trouver l'utilisateur parrain si code de parrainage fourni
     let parentUserId: number | undefined = undefined;
     if (referralCode) {
-      const parentUser = await this.prisma.user.findFirst({
-        where: { referral_code: referralCode },
-      });
+      const parentUser = await this.prisma.user.findFirst({ where: { referral_code: referralCode } });
       parentUserId = parentUser?.id;
     }
 
-    // Trouver le rôle panéliste par défaut
-    const panelistRole = await this.prisma.role.findFirst({
-      where: { key: 'panelist' }
-    });
+    const panelistRole = await this.prisma.role.findFirst({ where: { key: 'panelist' } });
+    if (!panelistRole) throw new BadRequestException('Erreur de configuration système. Contactez le support.');
 
-    if (!panelistRole) {
-      throw new BadRequestException('Erreur de configuration système. Contactez le support.');
-    }
-
-    // Générer un code de parrainage unique
     const newReferralCode = await this.generateUniqueReferralCode();
 
-    // Hasher le mot de passe
-    const hashedPassword = await this.hashPassword(password);
+    // ✅ Hash via PasswordAdapter
+    const hashedPassword = await this.passwordAdapter.hash(password);
 
-    // Créer l'utilisateur
     const user = await this.prisma.user.create({
       data: {
         firstname,
@@ -359,23 +297,17 @@ export class AuthService {
         birth_date: birthDate ? new Date(birthDate) : null,
         language: 'fr',
         timezone: 'Africa/Dakar',
-
-        // Champs anti-fraude
         registration_ip: clientInfo.ip_address,
         fraud_score: fraudCheck.fraudScore,
         verification_level: fraudCheck.recommendedAction === 'require_verification' ? 'phone' : 'basic',
       },
-      include: {
-        role: true
-      }
+      include: { role: true }
     });
 
-    // Si parrainage, donner des XP bonus
     if (parentUserId) {
       await this.giveReferralBonus(parentUserId, user.id);
     }
 
-    // Log inscription réussie
     await this.securityService.logEvent({
       user_id: user.id,
       event_type: 'register_success',
@@ -383,14 +315,9 @@ export class AuthService {
       description: 'Inscription réussie',
       ip_address: clientInfo.ip_address,
       user_agent: clientInfo.user_agent,
-      metadata: {
-        referral_used: !!referralCode,
-        country_id: countryId,
-        fraud_score: fraudCheck.fraudScore
-      }
+      metadata: { referral_used: !!referralCode, country_id: countryId, fraud_score: fraudCheck.fraudScore }
     });
 
-    // Générer les tokens
     const tokenId = uuidv4();
     const tokens = await this.generateTokens(user, tokenId);
 
@@ -410,11 +337,7 @@ export class AuthService {
         status: user.status,
         emailVerified: user.email_verified,
         phoneVerified: user.phone_verified,
-        role: user.role ? {
-          id: user.role.id,
-          name: user.role.name,
-          key: user.role.key
-        } : undefined,
+        role: user.role ? { id: user.role.id, name: user.role.name, key: user.role.key } : undefined,
         createdAt: user.created_at,
         lastLoginAt: user.last_login_at || undefined
       },
@@ -423,6 +346,7 @@ export class AuthService {
       isFirstLogin: true
     };
   }
+
 
   /**
    * Récupérer le profil complet de l'utilisateur - VERSION CORRIGÉE
@@ -624,44 +548,39 @@ export class AuthService {
     const { currentPassword, newPassword } = changePasswordDto;
 
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé');
-    }
+    if (!user) throw new NotFoundException('Utilisateur non trouvé');
 
-    // Vérifier l'ancien mot de passe
-    const isCurrentPasswordValid = await this.validatePassword(currentPassword, user.password_hash);
+    // ✅ Vérifie l'ancien via adapter
+    const isCurrentPasswordValid = await this.passwordAdapter.compare(currentPassword, user.password_hash);
     if (!isCurrentPasswordValid) {
       throw new BadRequestException('Mot de passe actuel incorrect');
     }
 
-    // Vérifier que le nouveau mot de passe est différent
-    const isSamePassword = await this.validatePassword(newPassword, user.password_hash);
+    // Évite de remettre le même
+    const isSamePassword = await this.passwordAdapter.compare(newPassword, user.password_hash);
     if (isSamePassword) {
       throw new BadRequestException('Le nouveau mot de passe doit être différent de l\'actuel');
     }
 
-    // Hasher le nouveau mot de passe
-    const hashedNewPassword = await this.hashPassword(newPassword);
+    // ✅ Hash du nouveau via adapter
+    const hashedNewPassword = await this.passwordAdapter.hash(newPassword);
 
     await this.prisma.user.update({
       where: { id: userId },
-      data: {
-        password_hash: hashedNewPassword,
-        last_password_change: new Date()
-      }
+      data: { password_hash: hashedNewPassword, last_password_change: new Date() }
     });
 
-    // Log changement mot de passe
     await this.securityService.logEvent({
       user_id: userId,
       event_type: 'change_password',
       severity: 'medium',
       description: 'Mot de passe modifié',
-      ip_address: '127.0.0.1' // TODO: récupérer IP de la requête
+      ip_address: '127.0.0.1' // TODO: IP réelle
     });
 
     return { message: 'Mot de passe modifié avec succès' };
   }
+
 
   /**
    * Demande de réinitialisation de mot de passe
@@ -723,49 +642,38 @@ export class AuthService {
   async resetPassword(resetDto: ResetPasswordDto) {
     const { resetCode, newPassword } = resetDto;
 
-    // Chercher l'événement de sécurité avec le code
     const resetEvent = await this.prisma.securityEvent.findFirst({
       where: {
         event_type: 'password_reset_requested',
-        metadata: {
-          path: ['reset_code'],
-          equals: resetCode
-        },
-        created_at: {
-          gte: new Date(Date.now() - 15 * 60 * 1000) // 15 minutes
-        }
+        metadata: { path: ['reset_code'], equals: resetCode },
+        created_at: { gte: new Date(Date.now() - 15 * 60 * 1000) }
       },
-      include: {
-        user: true
-      }
+      include: { user: true }
     });
 
     if (!resetEvent || !resetEvent.user) {
       throw new BadRequestException('Code de réinitialisation invalide ou expiré');
     }
 
-    // Hasher le nouveau mot de passe
-    const hashedNewPassword = await this.hashPassword(newPassword);
+    // ✅ Hash via adapter
+    const hashedNewPassword = await this.passwordAdapter.hash(newPassword);
 
     await this.prisma.user.update({
       where: { id: resetEvent.user.id },
-      data: {
-        password_hash: hashedNewPassword,
-        last_password_change: new Date()
-      }
+      data: { password_hash: hashedNewPassword, last_password_change: new Date() }
     });
 
-    // Log réinitialisation réussie
     await this.securityService.logEvent({
       user_id: resetEvent.user.id,
       event_type: 'password_reset_completed',
       severity: 'medium',
       description: 'Mot de passe réinitialisé avec succès',
-      ip_address: '127.0.0.1' // TODO: récupérer IP de la requête
+      ip_address: '127.0.0.1'
     });
 
     return { message: 'Mot de passe réinitialisé avec succès' };
   }
+
 
 
   async refreshToken(refreshToken: string, request?: Request) {
@@ -1759,13 +1667,16 @@ export class AuthService {
   /**
    * Valider un mot de passe
    */
-  private async validatePassword(plainPassword: string, hashedPassword: string): Promise<boolean> {
-    // Gestion spéciale pour les utilisateurs migrés
-    if (hashedPassword === 'MIGRATED_PASSWORD') {
-      return false; // Ils doivent réinitialiser leur mot de passe
-    }
+  private async validatePassword(plain: string, hashed: string): Promise<boolean> {
+    if (!hashed) return false;
+    if (hashed === 'MIGRATED_PASSWORD') return false; // forcera reset si jamais il en reste
 
-    return bcrypt.compare(plainPassword, hashedPassword);
+    // Compat Yii2: $2y$ -> $2a$ pour bcryptjs
+    const normalized = hashed.startsWith('$2y$')
+      ? hashed.replace(/^\$2y\$/, '$2a$')
+      : hashed;
+
+    return bcrypt.compare(plain, normalized);
   }
 
   /**

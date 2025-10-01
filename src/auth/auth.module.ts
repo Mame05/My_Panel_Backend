@@ -11,6 +11,7 @@ import { RBACService } from './services/rbac.service';
 import { SecurityService } from './services/security.service';
 import { FraudDetectionService } from './services/fraud-detection.service';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { PasswordAdapterService } from './services/password-adapter.service';
 
 @Module({
   imports: [
@@ -34,7 +35,8 @@ import { PrismaModule } from '../../prisma/prisma.module';
     JwtAuthGuard,
     RBACService,
     SecurityService,
-    FraudDetectionService
+    FraudDetectionService,
+    PasswordAdapterService
   ],
   exports: [
     AuthService,

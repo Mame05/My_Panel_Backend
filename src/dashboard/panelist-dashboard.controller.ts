@@ -2,19 +2,30 @@
 import {
   Controller,
   Get,
+  Post,
+  Patch,
+  Body,
+  Param,
+  ParseIntPipe,
   UseGuards,
   HttpCode,
-  HttpStatus
+  HttpStatus,
 } from '@nestjs/common';
 import {
   ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth
+  ApiBearerAuth,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PanelistDashboardService } from './panelist-dashboard.service';
+
+class SetCountryGenderDto {
+  userId?: number;         // ignoré si JWT présent
+  country_id?: number;
+  gender?: string;
+}
 
 @ApiTags('📊 Panelist Dashboard')
 @Controller('panelist/dashboard')
@@ -23,76 +34,107 @@ import { PanelistDashboardService } from './panelist-dashboard.service';
 export class PanelistDashboardController {
   constructor(private readonly dashboardService: PanelistDashboardService) {}
 
+  // ================== EXISTANTS ==================
+
   @Get('stats')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({
-    summary: 'Dashboard complet du panéliste',
-    description: 'Toutes les statistiques pour l\'interface panéliste'
-  })
-  @ApiResponse({
-    status: 200,
-    description: 'Statistiques récupérées avec succès',
-    schema: {
-      example: {
-        profile: {
-          completionRate: 75,
-          daysSinceLastLogin: 2
-        },
-        surveys: {
-          available: 5,
-          accepted: 12,
-          completed: 8,
-          pending: 4,
-          completionPercentage: 66.7,
-          averageTimeMinutes: 12,
-          lastSurveyDate: '2024-01-15'
-        },
-        earnings: {
-          availablePoints: 1250,
-          totalEarned: 5000,
-          totalWithdrawn: 3750,
-          pendingPayment: 0
-        },
-        gamification: {
-          level: 5,
-          xp: 450,
-          nextLevelXp: 500,
-          badges: 3,
-          rank: 42
-        },
-        referral: {
-          code: 'REF123',
-          affiliatesCount: 3,
-          bonusEarned: 500
-        },
-        chartData: {
-          lastThreeMonths: []
-        }
-      }
-    }
-  })
+  @ApiOperation({ summary: 'Dashboard complet du panéliste' })
+  @ApiResponse({ status: 200, description: 'Statistiques récupérées' })
   async getDashboardStats(@CurrentUser() user: any) {
-    const userId = user.userId || user.sub || user.id;
+    const userId = user.userId ?? user.sub ?? user.id;
     return this.dashboardService.getPanelistDashboardStats(userId);
   }
 
   @Get('recent-activity')
-  @ApiOperation({
-    summary: 'Activité récente du panéliste',
-    description: 'Dernières actions et notifications'
-  })
+  @ApiOperation({ summary: 'Activité récente du panéliste' })
   async getRecentActivity(@CurrentUser() user: any) {
-    const userId = user.userId || user.sub || user.id;
+    const userId = user.userId ?? user.sub ?? user.id;
     return this.dashboardService.getRecentActivity(userId);
   }
 
   @Get('points-history')
-  @ApiOperation({
-    summary: 'Historique des points sur 3 mois',
-    description: 'Graphique d\'évolution des points'
-  })
+  @ApiOperation({ summary: 'Historique des points (3 derniers mois)' })
   async getPointsHistory(@CurrentUser() user: any) {
-    const userId = user.userId || user.sub || user.id;
+    const userId = user.userId ?? user.sub ?? user.id;
     return this.dashboardService.getPointsHistory(userId);
+  }
+
+  // ================== AJOUTS (parité avec Yii2) ==================
+
+  @Get('overview')
+  @ApiOperation({ summary: 'Vue d’ensemble (surveys, paiements, profil)' })
+  async overview(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getOverview(userId);
+  }
+
+  @Get('surveys/lists')
+  @ApiOperation({ summary: 'Listes de sondages par statut' })
+  async lists(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getSurveyLists(userId);
+  }
+
+  @Post('surveys/:userSurveyId/accept')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Accepter un sondage' })
+  async acceptSurvey(@Param('userSurveyId', ParseIntPipe) userSurveyId: number) {
+    return this.dashboardService.acceptSurvey(userSurveyId);
+  }
+
+  @Post('surveys/:userSurveyId/decline')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Décliner un sondage' })
+  async declineSurvey(@Param('userSurveyId', ParseIntPipe) userSurveyId: number) {
+    return this.dashboardService.declineSurvey(userSurveyId);
+  }
+
+  @Get('banner/profile')
+  @ApiOperation({ summary: 'Bannière Profil (points, actifs, valeur point, retraits)' })
+  async bannerProfile(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getBannerProfile(userId);
+  }
+
+  @Get('banner/info')
+  @ApiOperation({ summary: 'Bannière Info (retraits & demandes)' })
+  async bannerInfo(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getBannerInfo(userId);
+  }
+
+  @Get('profiling/check')
+  @ApiOperation({ summary: 'Vérification du profil (taux + vérifs)' })
+  async profilingCheck(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getProfilingCheck(userId);
+  }
+
+  @Patch('profile/country')
+  @ApiOperation({ summary: 'Mettre à jour pays / genre' })
+  async setCountry(
+    @CurrentUser() user: any,
+    @Body() dto: SetCountryGenderDto,
+  ) {
+    const userId = user.userId ?? user.sub ?? user.id; // on ignore dto.userId si JWT
+    return this.dashboardService.setCountryAndGender(
+      userId,
+      dto.country_id,
+      dto.gender,
+    );
+  }
+
+  @Get('referred')
+  @ApiOperation({ summary: 'Liste des filleuls actifs' })
+  async referred(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getReferred(userId);
+  }
+
+  @Get('public-information')
+  @ApiOperation({ summary: 'Infos publiques (surveys populaires + analyses)' })
+  async publicInformation(@CurrentUser() user: any) {
+    const userId = user.userId ?? user.sub ?? user.id;
+    return this.dashboardService.getPublicInformation(userId);
   }
 }

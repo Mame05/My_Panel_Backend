@@ -36,7 +36,8 @@
     "diagnose": "node migration-scripts/precise-diagnostic.js",
     "migrate:rbac": "node migration-scripts/migrate-rbac-complete.js",
     "seed:rbac": "ts-node src/scripts/seed-rbac.ts",
-    "setup:rbac": "node setup-modern-rbac.js"
+    "setup:rbac": "node setup-modern-rbac.js",
+    "fix:passwords": "node migration-scripts/fix-password-hashes.js"
   },
   "dependencies": {
     "@nestjs/bull": "^11.0.2",

@@ -11,6 +11,8 @@ import { SurveysService } from './surveys.service';
 import { AuthModule } from '../auth/auth.module';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { RewardsModule } from '../rewards/rewards.module';
+import { PanelistSurveysController } from './panelist-surveys.controller';
+import { PanelistSurveysService } from './panelist-surveys.service';
 
 @Module({
   imports: [
@@ -18,8 +20,8 @@ import { RewardsModule } from '../rewards/rewards.module';
     AuthModule,  // ← MANQUANT pour les Guards
     RewardsModule,
   ],
-  controllers: [SurveysController],
-  providers: [SurveysService],
+  controllers: [SurveysController, PanelistSurveysController],
+  providers: [SurveysService, PanelistSurveysService],
   exports: [SurveysService],     // Exporter le service pour usage dans d'autres modules
 })
 export class SurveysModule {}
