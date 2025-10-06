@@ -1,13 +1,20 @@
 // ========================================================================================
-// src/surveys/dto/survey-filter.dto.ts - VERSION COMPLÈTE
+// src/surveys/dto/survey-filter.dto.ts - CORRIGÉ
 // ========================================================================================
 
-import { IsOptional, IsNumber, IsString, IsEnum, IsInt, Min } from 'class-validator';
+import {
+  IsOptional,
+  IsNumber,
+  IsString,
+  IsEnum,
+  IsInt,
+  Min,
+  Max,
+} from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { SurveyStatus } from '../enums/survey.enums';  // ✅ Import centralisé
+import { SurveyStatus } from '../enums/survey.enums';
 
-// ✅ AJOUT DES ENUMS POUR LE TRI
 export enum SurveySort {
   CREATED_AT = 'created_at',
   UPDATED_AT = 'updated_at',
@@ -42,6 +49,7 @@ export class SurveyFilterDto {
   @Type(() => Number)
   @IsInt()
   @Min(1)
+  @Max(100)
   limit?: number = 10;
 
   @ApiPropertyOptional({
@@ -54,12 +62,13 @@ export class SurveyFilterDto {
   status?: SurveyStatus;
 
   @ApiPropertyOptional({
-    description: 'Filtrer par catégorie',
-    example: 'Marketing'
+    description: 'Filtrer par ID de catégorie',
+    example: 1
   })
   @IsOptional()
-  @IsString()
-  category?: string;
+  @Type(() => Number)
+  @IsInt()
+  category_id?: number; // ✅ CORRIGÉ: Utiliser category_id
 
   @ApiPropertyOptional({
     description: 'Filtrer par créateur (ID utilisateur)',
@@ -78,7 +87,6 @@ export class SurveyFilterDto {
   @IsString()
   search?: string;
 
-  // ✅ AJOUT DES PROPRIÉTÉS DE TRI
   @ApiPropertyOptional({
     description: 'Champ de tri',
     enum: SurveySort,
@@ -99,7 +107,6 @@ export class SurveyFilterDto {
   @IsEnum(SortOrder)
   order?: SortOrder = SortOrder.DESC;
 
-  // ✅ AJOUT DES PROPRIÉTÉS DE DATE (optionnel)
   @ApiPropertyOptional({
     description: 'Date de début (YYYY-MM-DD)',
     example: '2024-01-01'

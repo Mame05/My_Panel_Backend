@@ -28,6 +28,7 @@
     "test:js": "node migration-scripts/test-js.js",
     "migrate:step": "node migration-scripts/migrate-all.js step",
     "migrate:final": "node migration-scripts/final-complete-migration.js",
+    "migrate:final-v2": "node migration-scripts/final-complete-migration-v2.js",
     "migrate:robust": "node migration-scripts/migrate-robust.js",
     "migrate:smart": "node migration-scripts/smart-payment-migration.js",
     "migrate:perfect": "node migration-scripts/perfect-migration.js",

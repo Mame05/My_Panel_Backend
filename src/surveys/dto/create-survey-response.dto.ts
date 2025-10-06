@@ -1,10 +1,16 @@
 // ========================================================================================
-// src/surveys/dto/create-survey-response.dto.ts - CORRIGÉ
+// src/surveys/dto/create-survey-response.dto.ts - INCHANGÉ
 // ========================================================================================
 
 import { IsObject, IsOptional, IsNumber, IsEnum, IsInt, Min, Max } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ResponseStatus } from '../enums/survey.enums';  // ✅ Import centralisé
+import { Type } from 'class-transformer';
+
+export enum ResponseStatus {
+  IN_PROGRESS = 'in_progress',
+  COMPLETED = 'completed',
+  ABANDONED = 'abandoned'
+}
 
 export class CreateSurveyResponseDto {
   @ApiProperty({
@@ -36,7 +42,7 @@ export class CreateSurveyResponseDto {
     example: ResponseStatus.IN_PROGRESS
   })
   @IsOptional()
-  @IsEnum(ResponseStatus, { message: 'Statut de réponse invalide' })
+  @IsEnum(ResponseStatus)
   status?: ResponseStatus = ResponseStatus.IN_PROGRESS;
 
   @ApiPropertyOptional({
@@ -44,6 +50,7 @@ export class CreateSurveyResponseDto {
     example: 420
   })
   @IsOptional()
+  @Type(() => Number)
   @IsInt()
   @Min(0)
   time_spent?: number;

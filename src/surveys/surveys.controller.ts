@@ -305,6 +305,40 @@ export class SurveysController {
     };
   }
 
+  @Post('estimate-audience')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Estimer l\'audience potentielle (sans ID de sondage)',
+    description: 'Calcule le nombre d\'utilisateurs éligibles selon les critères de ciblage'
+  })
+  @ApiBody({ type: TargetingCriteriaDto })
+  @ApiResponse({
+    status: 200,
+    description: 'Estimation de l\'audience',
+    schema: {
+      example: {
+        estimated_participants: 1247,
+        criteria_applied: {
+          demographic_filters: {
+            countries: [1, 2],
+            age_min: 18,
+            age_max: 65
+          }
+        }
+      }
+    }
+  })
+  async estimateAudienceWithoutId(
+    @Body(ValidationPipe) targetingDto: TargetingCriteriaDto
+  ) {
+    const estimatedParticipants = await this.surveysService.estimateTargetAudience(targetingDto);
+    return {
+      estimated_participants: estimatedParticipants,
+      criteria_applied: targetingDto
+    };
+  }
+
   @Post(':id/estimate-audience')
   @UseGuards(RBACGuard)  // ✅ Votre guard RBAC
   @RequirePermissions('surveys', ['read'])  // ✅ Permission estimation audience

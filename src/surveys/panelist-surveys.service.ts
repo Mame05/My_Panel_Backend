@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma, User } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 type ListStatus = 'all' | 'available' | 'in_progress' | 'completed';
@@ -11,7 +11,7 @@ export class PanelistSurveysService {
   constructor(private prisma: PrismaService) {}
 
   // ========================================================
-  // LISTING
+  // LISTING - CORRIGÉ
   // ========================================================
   async listForPanelist(params: {
     userId: number;
@@ -32,20 +32,29 @@ export class PanelistSurveysService {
       order = 'desc',
     } = params;
 
-    // 1) Récupérer l'utilisateur pour le ciblage
+    // 1) ✅ Récupérer l'utilisateur avec TOUTES les relations nécessaires
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
         id: true,
         country_id: true,
+        region_id: true,           // ✅ AJOUTÉ
+        city_id: true,             // ✅ AJOUTÉ
         city: true,
         gender: true,
         birth_date: true,
-        profession: true,
-        education_level: true,
+        profession_id: true,
+        profession: {              // ✅ AJOUTÉ
+          select: { key: true }
+        },
+        education_level_id: true,
+        education_level: {         // ✅ AJOUTÉ
+          select: { key: true }
+        },
         profile_data: true,
       },
     });
+
     if (!user) throw new Error('User not found');
 
     // 2) Calcul âge
@@ -97,7 +106,14 @@ export class PanelistSurveysService {
           points_reward: true,
           xp_reward: true,
           estimated_duration: true,
-          category: true,
+          category_id: true,
+          category: {
+            select: {
+              id: true,
+              name: true,
+              icon: true,
+            }
+          },
           tags: true,
           view_count: true,
           priority: true,
@@ -112,7 +128,7 @@ export class PanelistSurveysService {
       }),
     ]);
 
-    // 7) Éligibilité + enrichissement
+    // 7) ✅ Éligibilité + enrichissement (utilise checkEligibility corrigé)
     const enriched = surveys
       .map((survey) => {
         const us = userSurveysMap.get(survey.id);
@@ -185,25 +201,38 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // DETAIL
+  // DETAIL - CORRIGÉ
   // ========================================================
   async getSurveyForPanelist(surveyId: number, userId: number) {
     const [survey, userSurvey, user, completedCount] = await this.prisma.$transaction([
       this.prisma.survey.findUnique({
         where: { id: surveyId, status: 'active' },
+        include: {
+          category: true
+        }
       }),
       this.prisma.userSurvey.findUnique({
         where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
       }),
+      // ✅ User avec toutes les relations
       this.prisma.user.findUnique({
         where: { id: userId },
         select: {
           id: true,
           country_id: true,
+          region_id: true,           // ✅ AJOUTÉ
+          city_id: true,             // ✅ AJOUTÉ
+          city: true,
           gender: true,
           birth_date: true,
-          profession: true,
-          education_level: true,
+          profession_id: true,
+          profession: {              // ✅ AJOUTÉ
+            select: { key: true }
+          },
+          education_level_id: true,
+          education_level: {         // ✅ AJOUTÉ
+            select: { key: true }
+          },
           profile_data: true,
         },
       }),
@@ -247,7 +276,7 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // ACTIONS SUR LE SONDRAGE
+  // ACTIONS (inchangées, déjà correctes)
   // ========================================================
   async startSurvey(surveyId: number, userId: number, payload: any) {
     const survey = await this.prisma.survey.findUnique({
@@ -259,7 +288,6 @@ export class PanelistSurveysService {
       where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
     });
 
-    // ✅ CRÉATION (première fois)
     if (!userSurvey) {
       userSurvey = await this.prisma.userSurvey.create({
         data: {
@@ -268,18 +296,15 @@ export class PanelistSurveysService {
           status: 'in_progress',
           started_at: new Date(),
           completion_percent: payload.completion_rate || 0,
-          response_data: payload.response_data || {},  // ✅ Clé correcte
+          response_data: payload.response_data || {},
         },
       });
 
-      // Incrémenter les participants seulement à la création
       await this.prisma.survey.update({
         where: { id: surveyId },
         data: { current_participants: { increment: 1 } },
       });
-    }
-    // ✅ AUTO-SAVE (en cours)
-    else if (userSurvey.status === 'in_progress') {
+    } else if (userSurvey.status === 'in_progress') {
       userSurvey = await this.prisma.userSurvey.update({
         where: { id: userSurvey.id },
         data: {
@@ -287,9 +312,7 @@ export class PanelistSurveysService {
           completion_percent: payload.completion_rate || userSurvey.completion_percent,
         },
       });
-    }
-    // ✅ REPRISE (abandonné)
-    else if (userSurvey.status === 'abandoned') {
+    } else if (userSurvey.status === 'abandoned') {
       userSurvey = await this.prisma.userSurvey.update({
         where: { id: userSurvey.id },
         data: {
@@ -299,9 +322,7 @@ export class PanelistSurveysService {
           completion_percent: payload.completion_rate || 0,
         },
       });
-    }
-    // ❌ DÉJÀ COMPLÉTÉ
-    else if (userSurvey.status === 'completed') {
+    } else if (userSurvey.status === 'completed') {
       throw new Error('Survey already completed');
     }
 
@@ -319,11 +340,9 @@ export class PanelistSurveysService {
       throw new Error('Survey already completed');
     }
 
-    // Calculer durée
     const durationSeconds = payload.time_spent ||
       Math.floor((Date.now() - userSurvey.started_at.getTime()) / 1000);
 
-    // Mettre à jour
     const completed = await this.prisma.userSurvey.update({
       where: { id: userSurvey.id },
       data: {
@@ -337,7 +356,6 @@ export class PanelistSurveysService {
       },
     });
 
-    // Attribuer récompenses à l'utilisateur
     await this.prisma.user.update({
       where: { id: userId },
       data: {
@@ -347,7 +365,6 @@ export class PanelistSurveysService {
       },
     });
 
-    // Créer transaction XP
     await this.prisma.xpTransaction.create({
       data: {
         user_id: userId,
@@ -388,37 +405,61 @@ export class PanelistSurveysService {
       total_points: totals._sum.points_awarded ?? 0,
       total_xp: totals._sum.xp_awarded ?? 0,
     };
-
-
   }
 
   // ========================================================
-  // HELPERS
+  // HELPERS - CORRIGÉS
   // ========================================================
-  private checkEligibility(targetCriteria: any, user: Partial<User>, userAge: number | null): boolean {
+
+  private checkEligibility(
+    targetCriteria: any,
+    user: any,  // Type élargi pour inclure les relations
+    userAge: number | null
+  ): boolean {
     if (!targetCriteria || Object.keys(targetCriteria).length === 0) return true;
 
     const demo = targetCriteria.demographic_filters;
-    if (demo) {
-      if (demo.countries?.length && user.country_id) {
-        if (!demo.countries.includes(user.country_id)) return false;
-      }
-      if (demo.genders?.length && user.gender) {
-        if (!demo.genders.includes(user.gender)) return false;
-      }
-      if (userAge !== null) {
-        if (demo.age_min && userAge < demo.age_min) return false;
-        if (demo.age_max && userAge > demo.age_max) return false;
-      }
-      if (demo.cities?.length && user.city) {
-        if (!demo.cities.includes(user.city)) return false;
-      }
-      if (demo.professions?.length && user.profession) {
-        if (!demo.professions.includes(user.profession)) return false;
-      }
-      if (demo.education_levels?.length && user.education_level) {
-        if (!demo.education_levels.includes(user.education_level)) return false;
-      }
+    if (!demo) return true;
+
+    // Pays
+    if (demo.countries?.length && user.country_id) {
+      if (!demo.countries.includes(user.country_id)) return false;
+    }
+
+    // ✅ Régions (par ID)
+    if (demo.regions?.length && user.region_id) {
+      if (!demo.regions.includes(user.region_id)) return false;
+    }
+
+    // ✅ Villes (par ID)
+    if (demo.city_ids?.length && user.city_id) {
+      if (!demo.city_ids.includes(user.city_id)) return false;
+    }
+
+    // ✅ Villes (par nom - compatibilité)
+    if (demo.cities?.length && user.city) {
+      if (!demo.cities.includes(user.city)) return false;
+    }
+
+    // Genre
+    if (demo.genders?.length && user.gender) {
+      if (!demo.genders.includes(user.gender)) return false;
+    }
+
+    // Âge
+    if (userAge !== null) {
+      if (demo.age_min && userAge < demo.age_min) return false;
+      if (demo.age_max && userAge > demo.age_max) return false;
+    }
+
+    // ✅ Professions (par clé)
+    if (demo.professions?.length && user.profession?.key) {
+      if (!demo.professions.includes(user.profession.key)) return false;
+    }
+
+    // ✅ Niveaux d'éducation (par clé)
+    if (demo.education_levels?.length && user.education_level?.key) {
+      if (!demo.education_levels.includes(user.education_level.key)) return false;
     }
 
     return true;

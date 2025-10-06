@@ -10,34 +10,36 @@ import { Prisma } from '@prisma/client';
 export class SurveysService {
   constructor(private prisma: PrismaService) {}
 
-  // ========================================================================================
-  // 📋 GESTION DES SONDAGES (CRUD)
+// ========================================================================================
+  // 📋 GESTION DES SONDAGES (CRUD) - CORRIGÉ
   // ========================================================================================
 
   async create(createSurveyDto: CreateSurveyDto, createdBy: number) {
+    // Extraire title et description depuis definition SI non fournis
+    const definition = createSurveyDto.definition || {};
+
+    const finalTitle = createSurveyDto.title || definition.title || 'Nouveau sondage';
+    const finalDescription = createSurveyDto.description || definition.description || '';
+
     return this.prisma.survey.create({
       data: {
-        title: createSurveyDto.title,
-        description: createSurveyDto.description,
+        title: finalTitle,
+        description: finalDescription,
         definition: createSurveyDto.definition,
         target_criteria: createSurveyDto.target_criteria || {},
         max_participants: createSurveyDto.max_participants || 1000,
         xp_reward: createSurveyDto.xp_reward || 10,
         points_reward: createSurveyDto.points_reward || 50,
         estimated_duration: createSurveyDto.estimated_duration,
-        category: createSurveyDto.category,
+        category_id: createSurveyDto.category_id,
         tags: createSurveyDto.tags || [],
         created_by: createdBy,
         status: 'draft'
       },
       include: {
+        category: true,
         creator: {
-          select: {
-            id: true,
-            firstname: true,
-            lastname: true,
-            email: true
-          }
+          select: { id: true, firstname: true, lastname: true, email: true }
         }
       }
     });
@@ -48,7 +50,7 @@ export class SurveysService {
       page = 1,
       limit = 10,
       status,
-      category,
+      category_id, // ✅ CORRIGÉ
       created_by,
       search
     } = filterDto;
@@ -58,7 +60,7 @@ export class SurveysService {
     const where: any = {};
 
     if (status) where.status = status;
-    if (category) where.category = category;
+    if (category_id) where.category_id = category_id; // ✅ CORRIGÉ
     if (created_by) where.created_by = created_by;
     if (search) {
       where.OR = [
@@ -74,6 +76,7 @@ export class SurveysService {
         take: limit,
         orderBy: { created_at: 'desc' },
         include: {
+          category: true, // ✅ Inclure la relation
           creator: {
             select: {
               id: true,
@@ -92,10 +95,9 @@ export class SurveysService {
       this.prisma.survey.count({ where })
     ]);
 
-    // ✅ IMPORTANT: Enrichir chaque sondage avec les vraies stats
+    // Enrichir chaque sondage avec les vraies stats
     const enrichedSurveys = await Promise.all(
       surveys.map(async (survey) => {
-        // Compter les participations par statut
         const [completedCount, inProgressCount, abandonedCount] = await Promise.all([
           this.prisma.userSurvey.count({
             where: {
@@ -118,13 +120,10 @@ export class SurveysService {
         ]);
 
         const totalParticipants = survey._count.user_surveys;
-
-        // Calculer le vrai taux de completion
         const completionRate = totalParticipants > 0
           ? completedCount / totalParticipants
           : 0;
 
-        // Compter les interactions sociales (optionnel mais utile)
         const [likeCount, commentCount] = await Promise.all([
           this.prisma.like.count({
             where: {
@@ -142,20 +141,13 @@ export class SurveysService {
 
         return {
           ...survey,
-          // ✅ Participants réels
           current_participants: totalParticipants,
           completed_participants: completedCount,
           in_progress_participants: inProgressCount,
           abandoned_participants: abandonedCount,
-
-          // ✅ Taux de completion réel
           completion_rate: completionRate,
-
-          // ✅ Interactions sociales
           like_count: likeCount,
           comment_count: commentCount,
-
-          // Garder le _count pour compatibilité
           _count: {
             ...survey._count,
             user_surveys: totalParticipants,
@@ -181,7 +173,7 @@ export class SurveysService {
     const survey = await this.prisma.survey.findUnique({
       where: { id },
       include: {
-        // Créateur
+        category: true, // ✅ Inclure la relation
         creator: {
           select: {
             id: true,
@@ -190,7 +182,6 @@ export class SurveysService {
             email: true
           }
         },
-        // Compter les participants
         _count: {
           select: {
             user_surveys: true
@@ -203,30 +194,27 @@ export class SurveysService {
       throw new NotFoundException(`Survey #${id} not found`);
     }
 
-    // Récupérer les stats détaillées des participants
+    // Récupérer les stats détaillées
     const participantStats = await this.prisma.userSurvey.groupBy({
       by: ['status'],
       where: { survey_id: id },
+      orderBy: { status: 'asc' }, // ✅ CORRIGÉ: orderBy requis
       _count: true
     });
 
-    // Calculer les métriques sociales
     const socialStats = await this.prisma.$transaction([
-      // Likes
       this.prisma.like.count({
         where: {
           target_type: 'survey',
           target_id: id
         }
       }),
-      // Comments
       this.prisma.comment.count({
         where: {
           target_type: 'survey',
           target_id: id
         }
       }),
-      // Shares
       this.prisma.share.count({
         where: {
           target_type: 'survey',
@@ -235,7 +223,6 @@ export class SurveysService {
       })
     ]);
 
-    // Calculer les métriques de qualité
     const qualityMetrics = await this.prisma.userSurvey.aggregate({
       where: {
         survey_id: id,
@@ -248,7 +235,6 @@ export class SurveysService {
       _count: true
     });
 
-    // Formater la réponse avec toutes les données
     const stats = {
       completed: 0,
       in_progress: 0,
@@ -261,31 +247,20 @@ export class SurveysService {
 
     return {
       ...survey,
-      // Participants détaillés
       current_participants: survey._count.user_surveys,
       completed_participants: stats.completed,
       in_progress_participants: stats.in_progress,
       abandoned_participants: stats.abandoned,
-
-      // Taux de completion réel
       completion_rate: survey._count.user_surveys > 0
         ? stats.completed / survey._count.user_surveys
         : 0,
-
-      // Durée moyenne réelle
       avg_duration: qualityMetrics._avg.duration_seconds
         ? Math.round(qualityMetrics._avg.duration_seconds / 60)
         : survey.estimated_duration,
-
-      // Score de qualité moyen
       avg_quality_score: qualityMetrics._avg.quality_score || 0,
-
-      // Stats sociales
       like_count: socialStats[0],
       comment_count: socialStats[1],
       share_count: socialStats[2],
-
-      // Enrichissement _count
       _count: {
         user_surveys: survey._count.user_surveys,
         likes: socialStats[0],
@@ -296,30 +271,50 @@ export class SurveysService {
   }
 
   async update(id: number, updateSurveyDto: UpdateSurveyDto) {
-    await this.findOne(id); // Vérifier l'existence
+    await this.findOne(id);
+
+    const updateData: any = {};
+
+    // ✅ Si la définition est fournie, extraire title/description
+    if (updateSurveyDto.definition) {
+      const definition = updateSurveyDto.definition;
+      updateData.title = definition.title || updateSurveyDto.title;
+      updateData.description = definition.description || updateSurveyDto.description;
+      updateData.definition = definition;
+    }
+
+    // Copier les autres champs
+    Object.keys(updateSurveyDto).forEach(key => {
+      if (key !== 'definition' && key !== 'title' && key !== 'description') {
+        updateData[key] = updateSurveyDto[key];
+      }
+    });
+
+    if ('category_id' in updateSurveyDto) {
+      updateData.category_id = updateSurveyDto.category_id;
+    }
+
+    updateData.updated_at = new Date();
+
+    if (updateSurveyDto.status === 'active' && !updateData.published_at) {
+      updateData.published_at = new Date();
+    }
 
     return this.prisma.survey.update({
       where: { id },
-      data: {
-        ...updateSurveyDto,
-        updated_at: new Date()
-      },
+      data: updateData,
       include: {
+        category: true,
         creator: {
-          select: {
-            id: true,
-            firstname: true,
-            lastname: true
-          }
+          select: { id: true, firstname: true, lastname: true }
         }
       }
     });
   }
 
   async remove(id: number) {
-    await this.findOne(id); // Vérifier l'existence
+    await this.findOne(id);
 
-    // Soft delete en changeant le statut
     return this.prisma.survey.update({
       where: { id },
       data: {
@@ -330,7 +325,7 @@ export class SurveysService {
   }
 
   // ========================================================================================
-  // 🎯 ÉLIGIBILITÉ ET CIBLAGE (Basé sur votre schéma)
+  // 🎯 ÉLIGIBILITÉ ET CIBLAGE - CORRIGÉ
   // ========================================================================================
 
   async checkUserEligibility(surveyId: number, userId: number): Promise<boolean> {
@@ -339,6 +334,10 @@ export class SurveysService {
       where: { id: userId },
       include: {
         country: true,
+        region: true,              // ✅ AJOUTÉ
+        city_ref: true,            // ✅ AJOUTÉ
+        profession: true,
+        education_level: true,
         user_surveys: {
           select: {
             survey_id: true,
@@ -360,7 +359,7 @@ export class SurveysService {
     // Vérifier les critères de ciblage
     const targetCriteria = survey.target_criteria as any;
 
-    if (targetCriteria.demographic_filters) {
+    if (targetCriteria?.demographic_filters) {
       const filters = targetCriteria.demographic_filters;
 
       // Filtres pays
@@ -368,29 +367,51 @@ export class SurveysService {
         if (!filters.countries.includes(user.country.code)) return false;
       }
 
+      // ✅ Filtres région (par ID)
+      if (filters.regions?.length && user.region_id) {
+        if (!filters.regions.includes(user.region_id)) return false;
+      }
+
+      // ✅ Filtres ville (par ID)
+      if (filters.city_ids?.length && user.city_id) {
+        if (!filters.city_ids.includes(user.city_id)) return false;
+      }
+
+      // ✅ Filtres ville (par nom - compatibilité)
+      if (filters.cities?.length && user.city) {
+        if (!filters.cities.includes(user.city)) return false;
+      }
+
       // Filtres genre
-      if (filters.gender && user.gender) {
-        if (!filters.gender.includes(user.gender)) return false;
+      if (filters.genders?.length && user.gender) {
+        if (!filters.genders.includes(user.gender)) return false;
       }
 
       // Filtres âge
       if (filters.age_min || filters.age_max) {
-        const today = new Date();
-        const birthDate = new Date(user.birth_date || today);
-        const age = today.getFullYear() - birthDate.getFullYear();
+        if (user.birth_date) {
+          const today = new Date();
+          const birthDate = new Date(user.birth_date);
+          const age = today.getFullYear() - birthDate.getFullYear();
 
-        if (filters.age_min && age < filters.age_min) return false;
-        if (filters.age_max && age > filters.age_max) return false;
+          if (filters.age_min && age < filters.age_min) return false;
+          if (filters.age_max && age > filters.age_max) return false;
+        }
       }
 
-      // Filtres profession
-      if (filters.professions && user.profession) {
-        if (!filters.professions.includes(user.profession)) return false;
+      // Filtres profession (par clé)
+      if (filters.professions?.length && user.profession) {
+        if (!filters.professions.includes(user.profession.key)) return false;
+      }
+
+      // Filtres niveau d'éducation (par clé)
+      if (filters.education_levels?.length && user.education_level) {
+        if (!filters.education_levels.includes(user.education_level.key)) return false;
       }
     }
 
     // Vérifier les réponses précédentes
-    if (targetCriteria.previous_responses) {
+    if (targetCriteria?.previous_responses) {
       for (const condition of targetCriteria.previous_responses) {
         const previousSurvey = user.user_surveys.find(
           us => us.survey_id === condition.survey_id && us.status === 'completed'
@@ -422,11 +443,13 @@ export class SurveysService {
     const activeSurveys = await this.prisma.survey.findMany({
       where: {
         status: 'active',
-        expires_at: {
-          gte: new Date()
-        }
+        OR: [
+          { expires_at: null },
+          { expires_at: { gte: new Date() } }
+        ]
       },
       include: {
+        category: true, // ✅ Inclure la relation
         creator: {
           select: {
             id: true,
@@ -448,6 +471,7 @@ export class SurveysService {
 
     return eligibleSurveys;
   }
+
 
   // ========================================================================================
   // 📝 GESTION DES RÉPONSES (Compatible avec votre schéma)
@@ -777,13 +801,15 @@ export class SurveysService {
     }
   }
 
-  // ========================================================================================
-  // 📊 ANALYTICS ET STATISTIQUES
+
+// ========================================================================================
+  // 📊 ANALYTICS ET STATISTIQUES - CORRIGÉ
   // ========================================================================================
 
   async getSurveyAnalytics(surveyId: number) {
     const survey = await this.prisma.survey.findUnique({
-      where: { id: surveyId }
+      where: { id: surveyId },
+      include: { category: true }
     });
 
     if (!survey) {
@@ -805,13 +831,24 @@ export class SurveysService {
               birth_date: true,
               country: {
                 select: { name: true, code: true }
+              },
+              region: {
+                select: { name: true, code: true }
+              },
+              city_ref: {
+                select: { name: true, code: true }
+              },
+              profession: {
+                select: { key: true, name: true }
+              },
+              education_level: {
+                select: { key: true, name: true }
               }
             }
           }
         }
       }),
 
-      // ✅ CORRECTION: Ajout de orderBy obligatoire pour groupBy
       this.prisma.user.groupBy({
         by: ['gender'],
         where: {
@@ -819,9 +856,7 @@ export class SurveysService {
             some: { survey_id: surveyId }
           }
         },
-        orderBy: {
-          gender: 'asc'  // Ajout requis par Prisma
-        },
+        orderBy: { gender: 'asc' },
         _count: true
       })
     ]);
@@ -835,11 +870,9 @@ export class SurveysService {
       ? completedResponses.reduce((sum, r) => sum + (r.duration_seconds || 0), 0) / completedResponses.length / 60
       : 0;
 
-    // ✅ CORRECTION: Gestion correcte du type _count
     const genderStats = demographics.map(d => {
-      // _count peut être un objet avec _all ou directement un nombre selon la version Prisma
-      const count = typeof d._count === 'object' && '_all' in d._count
-        ? d._count._all
+      const count = typeof d._count === 'object'
+        ? (d._count as any)._all || 0
         : typeof d._count === 'number'
           ? d._count
           : 0;
@@ -847,9 +880,22 @@ export class SurveysService {
       return {
         category: d.gender || 'Non spécifié',
         count: count,
-        percentage: totalStarted > 0 ? Math.round((count! / totalStarted) * 100) : 0
+        percentage: totalStarted > 0 ? Math.round((count / totalStarted) * 100) : 0
       };
     });
+
+    // Stats géographiques
+    const [countryStats, regionStats, cityStats] = await Promise.all([
+      this.getCountryStats(surveyId),
+      this.getRegionStats(surveyId),     // ✅ AJOUTÉ
+      this.getCityStats(surveyId)        // ✅ AJOUTÉ
+    ]);
+
+    // Stats professions et éducation
+    const [professionStats, educationStats] = await Promise.all([
+      this.getProfessionStats(surveyId),
+      this.getEducationStats(surveyId)
+    ]);
 
     const ageGroups = this.calculateAgeGroups(responses);
 
@@ -865,6 +911,8 @@ export class SurveysService {
 
     return {
       survey_id: surveyId,
+      survey_title: survey.title,
+      category: survey.category?.name || 'Non catégorisé',
       overview: {
         total_views: totalViews?.view_count || 0,
         total_started: totalStarted,
@@ -877,7 +925,11 @@ export class SurveysService {
       demographics: {
         gender: genderStats,
         age_groups: ageGroups,
-        countries: await this.getCountryStats(surveyId)
+        countries: countryStats,
+        regions: regionStats,              // ✅ AJOUTÉ
+        cities: cityStats,                 // ✅ AJOUTÉ
+        professions: professionStats,
+        education_levels: educationStats
       },
       quality_metrics: {
         avg_quality_score: avgQualityScore,
@@ -908,20 +960,34 @@ export class SurveysService {
               gender: true,
               birth_date: true,
               country: {
-                select: {
-                  name: true,
-                  code: true
-                }
+                select: { name: true, code: true }
+              },
+              region: {                    // ✅ AJOUTÉ
+                select: { name: true, code: true }
+              },
+              city_ref: {                  // ✅ AJOUTÉ
+                select: { name: true, code: true }
               },
               city: true,
-              profession: true
+              profession: {
+                select: { key: true, name: true }
+              },
+              education_level: {
+                select: { key: true, name: true }
+              }
             }
           }
         }
       });
 
       if (format === 'csv') {
-        const headers = ['user_id', 'firstname', 'lastname', 'email', 'gender', 'age', 'country', 'city', 'profession', 'completed_at', 'duration_minutes', 'quality_score', 'response_data'];
+        const headers = [
+          'user_id', 'firstname', 'lastname', 'email', 'gender', 'age',
+          'country', 'country_code', 'region', 'city',
+          'profession', 'education_level',
+          'completed_at', 'duration_minutes', 'quality_score', 'response_data'
+        ];
+
         const csvData = responses.map(response => {
           const age = response.user.birth_date
             ? new Date().getFullYear() - new Date(response.user.birth_date).getFullYear()
@@ -935,8 +1001,11 @@ export class SurveysService {
             response.user.gender,
             age,
             response.user.country?.name,
-            response.user.city,
-            response.user.profession,
+            response.user.country?.code,
+            response.user.region?.name,                           // ✅ AJOUTÉ
+            response.user.city_ref?.name || response.user.city,   // ✅ Priorité city_ref
+            response.user.profession?.name,
+            response.user.education_level?.name,
             response.completed_at,
             response.duration_seconds ? Math.round(response.duration_seconds / 60) : null,
             response.quality_score,
@@ -1045,36 +1114,67 @@ export class SurveysService {
         status: 'active'
       };
 
-      if (targetCriteria.demographic_filters) {
+      if (targetCriteria?.demographic_filters) {
         const filters = targetCriteria.demographic_filters;
 
-        if (filters.countries) {
+        // Pays
+        if (filters.countries?.length) {
           whereConditions.country = {
             code: { in: filters.countries }
           };
         }
 
-        if (filters.gender) {
-          whereConditions.gender = { in: filters.gender };
+        // ✅ Régions (par ID)
+        if (filters.regions?.length) {
+          whereConditions.region_id = { in: filters.regions };
         }
 
+        // ✅ Villes (par ID)
+        if (filters.city_ids?.length) {
+          whereConditions.city_id = { in: filters.city_ids };
+        }
+
+        // Genre
+        if (filters.genders?.length) {
+          whereConditions.gender = { in: filters.genders };
+        }
+
+        // Âge
         if (filters.age_min || filters.age_max) {
           const today = new Date();
           if (filters.age_min) {
-            const maxBirthDate = new Date(today.getFullYear() - filters.age_min, today.getMonth(), today.getDate());
+            const maxBirthDate = new Date(
+              today.getFullYear() - filters.age_min,
+              today.getMonth(),
+              today.getDate()
+            );
             whereConditions.birth_date = { lte: maxBirthDate };
           }
           if (filters.age_max) {
-            const minBirthDate = new Date(today.getFullYear() - filters.age_max, today.getMonth(), today.getDate());
+            const minBirthDate = new Date(
+              today.getFullYear() - filters.age_max,
+              today.getMonth(),
+              today.getDate()
+            );
             whereConditions.birth_date = {
-              ...whereConditions.birth_date,
+              ...(whereConditions.birth_date || {}),
               gte: minBirthDate
             };
           }
         }
 
-        if (filters.professions) {
-          whereConditions.profession = { in: filters.professions };
+        // Professions (par clé)
+        if (filters.professions?.length) {
+          whereConditions.profession = {
+            key: { in: filters.professions }
+          };
+        }
+
+        // Niveaux d'éducation (par clé)
+        if (filters.education_levels?.length) {
+          whereConditions.education_level = {
+            key: { in: filters.education_levels }
+          };
         }
       }
 
@@ -1146,8 +1246,10 @@ export class SurveysService {
         ? completionRates.reduce((sum, rate) => sum + rate, 0) / completionRates.length
         : 0;
 
+      // ✅ CORRIGÉ: groupBy pour status avec orderBy
       const statusStats = await this.prisma.survey.groupBy({
         by: ['status'],
+        orderBy: { status: 'asc' },
         _count: true
       });
 
@@ -1163,14 +1265,27 @@ export class SurveysService {
         byStatus[stat.status] = stat._count;
       });
 
+      // ✅ CORRIGÉ: groupBy avec category_id
       const categoryStats = await this.prisma.survey.groupBy({
-        by: ['category'],
-        where: { category: { not: null } },
+        by: ['category_id'],
+        where: { category_id: { not: null } },
+        orderBy: { category_id: 'asc' },
         _count: true
       });
 
+      // Récupérer les noms des catégories
+      const categoryIds = categoryStats
+        .map(stat => stat.category_id)
+        .filter(Boolean) as number[];
+
+      const categories = await this.prisma.category.findMany({
+        where: { id: { in: categoryIds } }
+      });
+
+      const categoryMap = new Map(categories.map(c => [c.id, c.name]));
+
       const byCategory = categoryStats.map(stat => ({
-        category: stat.category || 'Autre',
+        category: stat.category_id ? (categoryMap.get(stat.category_id) || 'Autre') : 'Autre',
         count: stat._count
       }));
 
@@ -1373,6 +1488,7 @@ export class SurveysService {
           some: { survey_id: surveyId }
         }
       },
+      orderBy: { country_id: 'asc' }, // ✅ CORRIGÉ: Ajout orderBy
       _count: true
     });
 
@@ -1394,6 +1510,7 @@ export class SurveysService {
       .sort((a, b) => b.count - a.count)
       .slice(0, 5);
   }
+
 
   private getQualityDistribution(scores: (number | null)[]): any[] {
     const distribution = {
@@ -1432,6 +1549,7 @@ export class SurveysService {
         survey_id: surveyId,
         started_at: { gte: startDate }
       },
+      orderBy: { started_at: 'asc' }, // ✅ CORRIGÉ: Ajout orderBy
       _count: {
         _all: true
       }
@@ -1456,6 +1574,7 @@ export class SurveysService {
           not: null
         }
       },
+      orderBy: { completed_at: 'asc' }, // ✅ CORRIGÉ: Ajout orderBy
       _count: true
     });
 
@@ -1488,7 +1607,7 @@ export class SurveysService {
 
   private async getResponsesByHour(surveyId: number): Promise<any[]> {
     const responses = await this.prisma.$queryRaw`
-      SELECT 
+      SELECT
         EXTRACT(HOUR FROM started_at) as hour,
         COUNT(*) as count
       FROM user_surveys
@@ -1680,6 +1799,72 @@ export class SurveysService {
       }
     };
   }
+
+  private async getProfessionStats(surveyId: number): Promise<any[]> {
+    const stats = await this.prisma.user.groupBy({
+      by: ['profession_id'],
+      where: {
+        user_surveys: {
+          some: { survey_id: surveyId }
+        }
+      },
+      orderBy: { profession_id: 'asc' },
+      _count: true
+    });
+
+    const professionIds = stats
+      .map(s => s.profession_id)
+      .filter(Boolean) as number[];
+
+    const professions = await this.prisma.profession.findMany({
+      where: { id: { in: professionIds } }
+    });
+
+    const professionMap = new Map(professions.map(p => [p.id, p.name]));
+    const total = stats.reduce((sum, s) => sum + s._count, 0);
+
+    return stats
+      .map(s => ({
+        category: s.profession_id ? (professionMap.get(s.profession_id) || 'Non spécifié') : 'Non spécifié',
+        count: s._count,
+        percentage: total > 0 ? Math.round((s._count / total) * 100) : 0
+      }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+  }
+
+  private async getEducationStats(surveyId: number): Promise<any[]> {
+    const stats = await this.prisma.user.groupBy({
+      by: ['education_level_id'],
+      where: {
+        user_surveys: {
+          some: { survey_id: surveyId }
+        }
+      },
+      orderBy: { education_level_id: 'asc' },
+      _count: true
+    });
+
+    const educationIds = stats
+      .map(s => s.education_level_id)
+      .filter(Boolean) as number[];
+
+    const educationLevels = await this.prisma.educationLevel.findMany({
+      where: { id: { in: educationIds } }
+    });
+
+    const educationMap = new Map(educationLevels.map(e => [e.id, e.name]));
+    const total = stats.reduce((sum, s) => sum + s._count, 0);
+
+    return stats
+      .map(s => ({
+        category: s.education_level_id ? (educationMap.get(s.education_level_id) || 'Non spécifié') : 'Non spécifié',
+        count: s._count,
+        percentage: total > 0 ? Math.round((s._count / total) * 100) : 0
+      }))
+      .sort((a, b) => b.count - a.count);
+  }
+
 
 
   async getSingleResponse(surveyId: number, responseId: number) {
@@ -2101,6 +2286,117 @@ export class SurveysService {
       totalPoints: totalPoints._sum.points_awarded || 0,
       pendingValidation: pendingCount
     };
+  }
+
+
+// ========================================================================================
+// 📊 ANALYTICS - HELPERS PRIVÉS - CORRIGÉS COMPLETS
+// ========================================================================================
+
+  private async getRegionStats(surveyId: number): Promise<any[]> {
+    const stats = await this.prisma.user.groupBy({
+      by: ['region_id'],
+      where: {
+        user_surveys: {
+          some: { survey_id: surveyId }
+        },
+        region_id: { not: null }  // Exclure les null
+      },
+      orderBy: { region_id: 'asc' },
+      _count: true
+    });
+
+    const regionIds = stats
+      .map(s => s.region_id)
+      .filter(Boolean) as number[];
+
+    if (regionIds.length === 0) {
+      return [];
+    }
+
+    const regions = await this.prisma.region.findMany({
+      where: { id: { in: regionIds } },
+      include: {
+        country: {
+          select: { name: true, code: true }
+        }
+      }
+    });
+
+    const regionMap = new Map(
+      regions.map(r => [r.id, { name: r.name, country: r.country.name, code: r.code }])
+    );
+
+    const total = stats.reduce((sum, s) => sum + s._count, 0);
+
+    return stats
+      .map(s => {
+        const info = s.region_id ? regionMap.get(s.region_id) : null;
+        return {
+          category: info ? `${info.name}, ${info.country}` : 'Non spécifié',
+          code: info?.code,
+          count: s._count,
+          percentage: total > 0 ? Math.round((s._count / total) * 100) : 0
+        };
+      })
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+  }
+
+  private async getCityStats(surveyId: number): Promise<any[]> {
+    const stats = await this.prisma.user.groupBy({
+      by: ['city_id'],
+      where: {
+        user_surveys: {
+          some: { survey_id: surveyId }
+        },
+        city_id: { not: null }
+      },
+      orderBy: { city_id: 'asc' },
+      _count: true
+    });
+
+    const cityIds = stats
+      .map(s => s.city_id)
+      .filter(Boolean) as number[];
+
+    if (cityIds.length === 0) {
+      return [];
+    }
+
+    const cities = await this.prisma.city.findMany({
+      where: { id: { in: cityIds } },
+      include: {
+        region: {
+          select: {
+            name: true,
+            country: { select: { name: true } }
+          }
+        }
+      }
+    });
+
+    const cityMap = new Map(
+      cities.map(c => [c.id, {
+        name: c.name,
+        region: c.region.name,
+        country: c.region.country.name
+      }])
+    );
+
+    const total = stats.reduce((sum, s) => sum + s._count, 0);
+
+    return stats
+      .map(s => {
+        const info = s.city_id ? cityMap.get(s.city_id) : null;
+        return {
+          category: info ? `${info.name} (${info.region}, ${info.country})` : 'Non spécifié',
+          count: s._count,
+          percentage: total > 0 ? Math.round((s._count / total) * 100) : 0
+        };
+      })
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 15);
   }
 
 

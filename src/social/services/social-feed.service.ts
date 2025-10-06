@@ -1,7 +1,6 @@
-// ===== src/social/services/social-feed.service.ts =====
+// src/social/services/social-feed.service.ts
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
-
 
 @Injectable()
 export class SocialFeedService {
@@ -10,7 +9,7 @@ export class SocialFeedService {
   constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 🌊 Fil d'actualité social personnalisé
+   * Fil d'actualité social personnalisé
    */
   async getUserFeed(userId: number, limit: number = 20, offset: number = 0): Promise<{
     activities: Array<{
@@ -24,7 +23,6 @@ export class SocialFeedService {
     hasMore: boolean;
   }> {
     try {
-      // Activités récentes de commentaires
       const recentComments = await this.prisma.comment.findMany({
         where: { is_approved: true },
         include: {
@@ -42,7 +40,6 @@ export class SocialFeedService {
         skip: offset,
       });
 
-      // Transformer en format unifié
       const activities = recentComments.map(comment => ({
         id: `comment-${comment.id}`,
         type: 'comment' as const,
@@ -74,7 +71,7 @@ export class SocialFeedService {
   }
 
   /**
-   * 🔥 Contenu trending
+   * Contenu trending
    */
   async getTrendingContent(limit: number = 10): Promise<Array<{
     id: number;
@@ -85,7 +82,6 @@ export class SocialFeedService {
     metadata: any;
   }>> {
     try {
-      // Analyses avec beaucoup d'activité récente
       const oneDayAgo = new Date();
       oneDayAgo.setDate(oneDayAgo.getDate() - 1);
 
@@ -106,7 +102,6 @@ export class SocialFeedService {
         take: limit,
       });
 
-      // Calculer l'activité récente pour chaque analyse
       const enrichedContent = await Promise.all(
         trendingAnalyses.map(async (analysis) => {
           const recentActivity = await this.prisma.comment.count({
@@ -143,7 +138,7 @@ export class SocialFeedService {
   }
 
   /**
-   * 🎯 Recommandations personnalisées
+   * Recommandations personnalisées
    */
   async getPersonalizedRecommendations(userId: number, limit: number = 5): Promise<Array<{
     id: number;
@@ -154,25 +149,25 @@ export class SocialFeedService {
     metadata: any;
   }>> {
     try {
-      // Analyser les préférences de l'utilisateur
+      // Analyser les préférences utilisateur
       const userInterests = await this.analyzeUserInterests(userId);
 
-      // Recommander du contenu similaire
+      if (userInterests.categoryIds.length === 0) {
+        return [];
+      }
+
+      // Recommander du contenu similaire avec la relation category
       const recommendations = await this.prisma.surveyAnalysis.findMany({
         where: {
           is_published: true,
           survey: {
-            category: { in: userInterests.categories }
+            category_id: { in: userInterests.categoryIds }
           }
         },
-        select: {
-          id: true,
-          title: true,
-          like_count: true,
-          comment_count: true,
+        include: {
           survey: {
-            select: {
-              category: true,
+            include: {
+              category: true
             }
           }
         },
@@ -184,10 +179,13 @@ export class SocialFeedService {
         id: rec.id,
         type: 'survey_analysis',
         title: rec.title,
-        reason: `Basé sur votre intérêt pour ${rec.survey.category}`,
-        confidence: Math.random() * 0.3 + 0.7, // 70-100%
+        reason: rec.survey.category
+          ? `Basé sur votre intérêt pour ${rec.survey.category.name}`
+          : 'Recommandé pour vous',
+        confidence: Math.random() * 0.3 + 0.7,
         metadata: {
-          category: rec.survey.category,
+          categoryId: rec.survey.category_id,
+          categoryName: rec.survey.category?.name,
           likeCount: rec.like_count,
           commentCount: rec.comment_count,
         },
@@ -198,14 +196,14 @@ export class SocialFeedService {
     }
   }
 
-  // ===== MÉTHODES PRIVÉES =====
+  // MÉTHODES PRIVÉES
 
   private async analyzeUserInterests(userId: number): Promise<{
-    categories: string[];
+    categoryIds: number[];
     topTargetTypes: string[];
   }> {
     try {
-      // Analyser les commentaires de l'utilisateur pour déduire ses intérêts
+      // Commentaires de l'utilisateur
       const userComments = await this.prisma.comment.findMany({
         where: {
           user_id: userId,
@@ -215,7 +213,7 @@ export class SocialFeedService {
         take: 50,
       });
 
-      // Analyser les sondages complétés par l'utilisateur
+      // Sondages complétés avec leurs catégories
       const userSurveys = await this.prisma.userSurvey.findMany({
         where: {
           user_id: userId,
@@ -223,25 +221,29 @@ export class SocialFeedService {
         },
         include: {
           survey: {
-            select: { category: true }
+            select: {
+              category_id: true,
+              category: true
+            }
           }
         },
         take: 20,
       });
 
-      const categories = userSurveys
-        .map(us => us.survey.category)
-        .filter(Boolean)
-        .filter((cat, index, arr) => arr.indexOf(cat) === index) as string[];
+      // Extraire les IDs de catégories uniques
+      const categoryIds = userSurveys
+        .map(us => us.survey.category_id)
+        .filter((id): id is number => id !== null)
+        .filter((id, index, arr) => arr.indexOf(id) === index);
 
       const topTargetTypes = userComments
         .map(c => c.target_type)
         .filter((type, index, arr) => arr.indexOf(type) === index);
 
-      return { categories, topTargetTypes };
+      return { categoryIds, topTargetTypes };
     } catch (error) {
       this.logger.error(`Error analyzing user interests for ${userId}:`, error);
-      return { categories: [], topTargetTypes: [] };
+      return { categoryIds: [], topTargetTypes: [] };
     }
   }
 }
