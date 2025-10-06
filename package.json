@@ -40,6 +40,7 @@
     "setup:rbac": "node setup-modern-rbac.js",
     "fix:passwords": "node migration-scripts/fix-password-hashes.js"
   },
+  
   "dependencies": {
     "@nestjs/bull": "^11.0.2",
     "@nestjs/cache-manager": "^3.0.1",
