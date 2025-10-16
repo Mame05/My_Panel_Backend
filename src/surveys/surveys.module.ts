@@ -22,6 +22,6 @@ import { PanelistSurveysService } from './panelist-surveys.service';
   ],
   controllers: [SurveysController, PanelistSurveysController],
   providers: [SurveysService, PanelistSurveysService],
-  exports: [SurveysService],     // Exporter le service pour usage dans d'autres modules
+  exports: [SurveysService, PanelistSurveysService],     // Exporter le service pour usage dans d'autres modules
 })
 export class SurveysModule {}

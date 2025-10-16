@@ -2,6 +2,8 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
+import { Prisma } from '@prisma/client';
+
 // Centralise les statuts (évite les magic strings)
 const SurveyStatus = {
   IN_PROGRESS: 'in_progress',
@@ -63,14 +65,20 @@ export class PanelistDashboardService {
         lastThreeMonths: pointsHistory,
       },
       eligibleSurveys: await this.getEligibleSurveys(userId),
+      badgeProgress: await this.getUserBadgeProgress(userId), // ✅ AJOUTER CETTE LIGNE
     };
   }
 
+  // ✅ CORRIGÉ - Inclure toutes les relations nécessaires
   private async getUserWithStats(userId: number) {
     return this.prisma.user.findUnique({
       where: { id: userId },
       include: {
         country: true,
+        region: true,           // ✅ AJOUTÉ
+        city_ref: true,         // ✅ AJOUTÉ
+        profession: true,       // ✅ AJOUTÉ
+        education_level: true,  // ✅ AJOUTÉ
         user_badges: true,
       },
     });
@@ -99,7 +107,7 @@ export class PanelistDashboardService {
       available: eligible,
       accepted,
       completed,
-      pending: accepted, // parité avec ancien “pending=accepted”
+      pending: accepted,
       completionPercentage:
         total > 0 ? Math.round((completed / total) * 100) : 0,
       averageTimeMinutes: Math.round((avgTime._avg.duration_seconds || 0) / 60),
@@ -137,7 +145,7 @@ export class PanelistDashboardService {
     return {
       code: user?.referral_code || `REF${userId}`,
       affiliatesCount,
-      bonusEarned: affiliatesCount * 500, // 500 points par filleul
+      bonusEarned: affiliatesCount * 500,
     };
   }
 
@@ -178,18 +186,31 @@ export class PanelistDashboardService {
     }));
   }
 
+  // ✅ CORRIGÉ - Vérifier les IDs au lieu des relations
   private calculateProfileCompletion(user: any): number {
     if (!user) return 0;
+
     let completed = 0;
     const total = 8;
-    if (user.email_verified) completed++;
-    if (user.phone_verified) completed++;
-    if (user.gender) completed++;
-    if (user.birth_date) completed++;
-    if (user.country_id) completed++;
-    if (user.city) completed++;
-    if (user.profession) completed++;
-    if (user.education_level) completed++;
+
+    // Vérifications booléennes
+    if (user.email_verified) completed++;              // 1/8 = 12.5%
+    if (user.phone_verified) completed++;              // 2/8 = 25%
+
+    // Informations démographiques
+    if (user.gender) completed++;                      // 3/8 = 37.5%
+    if (user.birth_date) completed++;                  // 4/8 = 50%
+    if (user.country_id) completed++;                  // 5/8 = 62.5%
+
+    // ✅ CORRIGÉ : Vérifier city_id au lieu de city (champ texte)
+    if (user.city_id) completed++;                     // 6/8 = 75%
+
+    // ✅ CORRIGÉ : Vérifier profession_id au lieu de profession (relation)
+    if (user.profession_id) completed++;               // 7/8 = 87.5%
+
+    // ✅ CORRIGÉ : Vérifier education_level_id au lieu de education_level (relation)
+    if (user.education_level_id) completed++;          // 8/8 = 100%
+
     return Math.round((completed / total) * 100);
   }
 
@@ -230,20 +251,143 @@ export class PanelistDashboardService {
       })
     ).map((s) => s.survey_id);
 
-    const where: any = { status: 'active' as const };
+    const where: any = {
+      status: 'active',
+      OR: [
+        { expires_at: null },
+        { expires_at: { gte: new Date() } }
+      ]
+    };
     if (takenIds.length) where.id = { notIn: takenIds };
 
-    return this.prisma.survey.findMany({
+    // ✅ ÉTAPE 1 : Récupérer les sondages sans les counts sociaux
+    const surveys = await this.prisma.survey.findMany({
       where,
       select: {
         id: true,
         title: true,
         description: true,
+        status: true,
         points_reward: true,
         xp_reward: true,
         estimated_duration: true,
+        published_at: true,
+        expires_at: true,
+        priority: true,
+        view_count: true,
+        completion_rate: true,
+        category: {
+          select: {
+            id: true,
+            key: true,
+            name: true,
+            icon: true,
+            color: true,
+          },
+        },
+        _count: {
+          select: {
+            user_surveys: true,  // ✅ Seule relation valide
+          },
+        },
       },
-      take: 5,
+      orderBy: [
+        { priority: 'desc' },
+        { published_at: 'desc' },
+      ],
+      take: 6,
+    });
+
+    // ✅ ÉTAPE 2 : Récupérer les counts sociaux via SQL brut
+    let socialCounts: Array<{
+      survey_id: number;
+      likes_count: number;
+      comments_count: number;
+      shares_count: number;
+    }> = [];
+
+    const surveyIds = surveys.map(s => s.id);
+    if (surveyIds.length > 0) {
+      const inList = Prisma.join(surveyIds);
+
+      socialCounts = await this.prisma.$queryRaw<Array<{
+        survey_id: number;
+        likes_count: bigint;
+        comments_count: bigint;
+        shares_count: bigint;
+      }>>`
+      WITH survey_comments AS (
+        -- Commentaires directs sur le survey
+        SELECT c.id, c.target_id AS survey_id
+        FROM comments c
+        WHERE c.target_type = 'survey'
+          AND c.target_id IN (${inList})
+
+        UNION ALL
+
+        -- Commentaires sur user_survey remontés au survey
+        SELECT c2.id, us.survey_id
+        FROM comments c2
+        JOIN user_surveys us
+          ON c2.target_type = 'user_survey'
+         AND c2.target_id = us.id
+        WHERE us.survey_id IN (${inList})
+      )
+      SELECT 
+        s.id AS survey_id,
+        COALESCE(COUNT(DISTINCT l.id), 0)::int  AS likes_count,
+        COALESCE(COUNT(DISTINCT sc.id), 0)::int AS comments_count,
+        COALESCE(COUNT(DISTINCT sh.id), 0)::int AS shares_count
+      FROM surveys s
+      LEFT JOIN likes l 
+        ON l.target_id = s.id 
+       AND l.target_type = 'survey'
+      LEFT JOIN survey_comments sc 
+        ON sc.survey_id = s.id
+      LEFT JOIN shares sh 
+        ON sh.target_id = s.id 
+       AND sh.target_type = 'survey'
+      WHERE s.id IN (${inList})
+      GROUP BY s.id
+    `.then(rows =>
+        rows.map(r => ({
+          survey_id: Number(r.survey_id),
+          likes_count: Number(r.likes_count),
+          comments_count: Number(r.comments_count),
+          shares_count: Number(r.shares_count),
+        }))
+      );
+    }
+
+    // ✅ ÉTAPE 3 : Mapper les counts sociaux
+    const countsMap = new Map(
+      socialCounts.map(sc => [
+        sc.survey_id,
+        {
+          likes: sc.likes_count,
+          comments: sc.comments_count,
+          shares: sc.shares_count
+        }
+      ])
+    );
+
+    // ✅ ÉTAPE 4 : Enrichir les surveys avec les counts sociaux
+    return surveys.map(survey => {
+      const counts = countsMap.get(survey.id) || {
+        likes: 0,
+        comments: 0,
+        shares: 0
+      };
+
+      return {
+        ...survey,
+        _count: {
+          user_surveys: survey._count.user_surveys,
+          likes: counts.likes,
+          comments: counts.comments,
+          shares: counts.shares,
+        },
+      };
     });
   }
 
@@ -262,7 +406,6 @@ export class PanelistDashboardService {
 
   // ================== AJOUTS POUR PARITÉ AVEC YII2 ==================
 
-  /** Vue d’ensemble (surveys, paiements, profil.daysSinceLastLogin) */
   async getOverview(userId: number) {
     const [accepted, completed, total, avgCompleted, withdrawn, pending, user] =
       await Promise.all([
@@ -319,7 +462,6 @@ export class PanelistDashboardService {
     };
   }
 
-  /** Listes de sondages par statut */
   async getSurveyLists(userId: number) {
     const [waiting, declined, finished, all] = await Promise.all([
       this.prisma.userSurvey.findMany({
@@ -348,11 +490,9 @@ export class PanelistDashboardService {
       }),
     ]);
 
-    // Compat: "accepted" == in_progress
     return { waiting, accepted: waiting, declined, finished, all };
   }
 
-  /** Accepter un sondage */
   async acceptSurvey(userSurveyId: number) {
     return this.prisma.userSurvey.update({
       where: { id: userSurveyId },
@@ -363,7 +503,6 @@ export class PanelistDashboardService {
     });
   }
 
-  /** Décliner un sondage */
   async declineSurvey(userSurveyId: number) {
     return this.prisma.userSurvey.update({
       where: { id: userSurveyId },
@@ -375,7 +514,6 @@ export class PanelistDashboardService {
     });
   }
 
-  /** Bannière Profil (points dispo, actifs, valeur point, retraits) */
   async getBannerProfile(userId: number) {
     const [activeCount, pointSetting, withdrawn, user] = await Promise.all([
       this.prisma.userSurvey.count({
@@ -402,7 +540,6 @@ export class PanelistDashboardService {
     };
   }
 
-  /** Bannière Info (retraits complétés + demandes en attente) */
   async getBannerInfo(userId: number) {
     const [activeCount, pointSetting, withdrawn, pending, user] =
       await Promise.all([
@@ -434,9 +571,18 @@ export class PanelistDashboardService {
     };
   }
 
-  /** Profiling check (taux + flags de vérification) */
   async getProfilingCheck(userId: number) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      // ✅ Inclure les relations pour le calcul correct
+      include: {
+        region: true,
+        city_ref: true,
+        profession: true,
+        education_level: true,
+      }
+    });
+
     return {
       completionRate: this.calculateProfileCompletion(user),
       phoneVerified: !!user?.phone_verified,
@@ -444,7 +590,6 @@ export class PanelistDashboardService {
     };
   }
 
-  /** Mise à jour pays / genre */
   async setCountryAndGender(
     userId: number,
     country_id?: number,
@@ -460,7 +605,6 @@ export class PanelistDashboardService {
     return { status: '000', message: 'updated', user: updated };
   }
 
-  /** Filleuls actifs */
   async getReferred(userId: number) {
     const referred = await this.prisma.user.findMany({
       where: { parent_user_id: userId, status: 'active' },
@@ -469,7 +613,6 @@ export class PanelistDashboardService {
     return { total: referred.length, referred };
   }
 
-  /** Infos publiques (surveys populaires + analyses publiées) */
   async getPublicInformation(userId: number) {
     const completedIds = (
       await this.prisma.userSurvey.findMany({
@@ -512,4 +655,224 @@ export class PanelistDashboardService {
 
     return { popular_surveys: popularSurveys, public_results: publicAnalyses };
   }
+
+
+
+
+// ✅ AJOUTER ces méthodes à votre DashboardService existant
+
+  /**
+   * 📰 Récupérer les dernières nouveautés (sondages + analyses)
+   */
+  async getLatestUpdates(userId: number): Promise<{
+    latestSurvey: any | null;
+    latestAnalysis: any | null;
+  }> {
+    try {
+      const [latestSurvey, latestAnalysis] = await Promise.all([
+        // Dernier sondage publié
+        this.prisma.survey.findFirst({
+          where: {
+            status: 'active',
+            published_at: { not: null },
+          },
+          orderBy: { published_at: 'desc' },
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            published_at: true,
+            estimated_duration: true,
+            points_reward: true,
+            xp_reward: true,
+            category: {
+              select: {
+                id: true,
+                name: true,
+                icon: true,
+                color: true,
+              },
+            },
+            view_count: true,
+            completion_rate: true,
+          },
+        }),
+
+        // Dernière analyse publiée
+        this.prisma.surveyAnalysis.findFirst({
+          where: {
+            is_published: true,
+            published_at: { not: null },
+          },
+          orderBy: { published_at: 'desc' },
+          select: {
+            id: true,
+            title: true,
+            content: true,
+            published_at: true,
+            view_count: true,
+            like_count: true,
+            comment_count: true,
+            ai_generated: true,
+            survey: {
+              select: {
+                id: true,
+                title: true,
+                category: {
+                  select: {
+                    id: true,
+                    name: true,
+                    icon: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+      ]);
+
+      return {
+        latestSurvey: latestSurvey
+          ? {
+            id: latestSurvey.id,
+            title: latestSurvey.title,
+            description: latestSurvey.description,
+            publishedAt: latestSurvey.published_at,
+            estimatedDuration: latestSurvey.estimated_duration,
+            pointsReward: latestSurvey.points_reward,
+            xpReward: latestSurvey.xp_reward,
+            category: latestSurvey.category,
+            viewCount: latestSurvey.view_count,
+            completionRate: latestSurvey.completion_rate,
+            isNew:
+              latestSurvey.published_at &&
+              new Date().getTime() - new Date(latestSurvey.published_at).getTime() <
+              3 * 24 * 60 * 60 * 1000, // 3 jours
+          }
+          : null,
+
+        latestAnalysis: latestAnalysis
+          ? {
+            id: latestAnalysis.id,
+            title: latestAnalysis.title,
+            excerpt: this.createExcerpt(latestAnalysis.content, 150),
+            publishedAt: latestAnalysis.published_at,
+            viewCount: latestAnalysis.view_count,
+            likeCount: latestAnalysis.like_count,
+            commentCount: latestAnalysis.comment_count,
+            aiGenerated: latestAnalysis.ai_generated,
+            survey: latestAnalysis.survey,
+            isNew:
+              latestAnalysis.published_at &&
+              new Date().getTime() - new Date(latestAnalysis.published_at).getTime() <
+              3 * 24 * 60 * 60 * 1000, // 3 jours
+          }
+          : null,
+      };
+    } catch (error) {
+      console.error(`Error getting latest updates:`, error);
+      return {
+        latestSurvey: null,
+        latestAnalysis: null,
+      };
+    }
+  }
+
+  /**
+   * 🔍 Créer un extrait de texte
+   */
+  private createExcerpt(text: string, maxLength: number): string {
+    if (!text) return '';
+
+    // Nettoyer le markdown
+    let cleaned = text
+      .replace(/[#*\-_]/g, '')
+      .replace(/\n/g, ' ')
+      .trim();
+
+    if (cleaned.length <= maxLength) return cleaned;
+
+    return cleaned.substring(0, maxLength).trim() + '...';
+  }
+
+
+
+  /**
+   * 🏆 Récupérer le progress des badges de l'utilisateur (pour dashboard)
+   */
+  async getUserBadgeProgress(userId: number): Promise<{
+    unlockedCount: number;
+    totalBadges: number;
+    recentBadges: any[];
+  }> {
+    try {
+      const [totalBadges, unlockedCount, recentBadges] = await Promise.all([
+        // ✅ VÉRIFIER CETTE LIGNE : doit compter TOUS les badges actifs
+        this.prisma.badge.count({
+          where: { is_active: true }
+        }),
+
+        // Compter les badges de l'utilisateur
+        this.prisma.userBadge.count({
+          where: {
+            user_id: userId,
+            is_visible: true
+          }
+        }),
+
+        // 3 derniers badges
+        this.prisma.userBadge.findMany({
+          where: {
+            user_id: userId,
+            is_visible: true
+          },
+          include: {
+            badge: {
+              select: {
+                id: true,
+                name: true,
+                description: true,
+                icon: true,
+                rarity: true,
+              },
+            },
+          },
+          orderBy: { earned_at: 'desc' },
+          take: 3,
+        }),
+      ]);
+
+      console.log('🏆 Badge Progress Debug:', {
+        totalBadges,
+        unlockedCount,
+        recentBadges: recentBadges.length
+      });
+
+      return {
+        unlockedCount,
+        totalBadges, // ✅ Devrait être 6
+        recentBadges: recentBadges.map((ub) => ({
+          id: ub.id,
+          badge: {
+            id: ub.badge.id,
+            name: ub.badge.name,
+            description: ub.badge.description,
+            icon: ub.badge.icon,
+            rarity: ub.badge.rarity,
+          },
+          unlockedAt: ub.earned_at,
+        })),
+      };
+    } catch (error) {
+      console.error('Error getting user badge progress:', error);
+      return {
+        unlockedCount: 0,
+        totalBadges: 0,
+        recentBadges: [],
+      };
+    }
+  }
+
+
+
 }

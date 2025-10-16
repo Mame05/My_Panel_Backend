@@ -1,5 +1,6 @@
+// src/panelist/panelist-surveys.service.ts
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 
 type ListStatus = 'all' | 'available' | 'in_progress' | 'completed';
@@ -38,19 +39,15 @@ export class PanelistSurveysService {
       select: {
         id: true,
         country_id: true,
-        region_id: true,           // ✅ AJOUTÉ
-        city_id: true,             // ✅ AJOUTÉ
+        region_id: true,
+        city_id: true,
         city: true,
         gender: true,
         birth_date: true,
         profession_id: true,
-        profession: {              // ✅ AJOUTÉ
-          select: { key: true }
-        },
+        profession: { select: { key: true } },
         education_level_id: true,
-        education_level: {         // ✅ AJOUTÉ
-          select: { key: true }
-        },
+        education_level: { select: { key: true } },
         profile_data: true,
       },
     });
@@ -91,7 +88,7 @@ export class PanelistSurveysService {
     const fetchLimit = limit * fetchMultiplier;
     const skip = (page - 1) * limit;
 
-    // 6) Transaction (count + findMany)
+    // 6) ✅ Transaction avec counts sociaux (corrigés)
     const [totalActive, surveys] = await this.prisma.$transaction([
       this.prisma.survey.count({ where: baseWhere }),
       this.prisma.survey.findMany({
@@ -108,11 +105,7 @@ export class PanelistSurveysService {
           estimated_duration: true,
           category_id: true,
           category: {
-            select: {
-              id: true,
-              name: true,
-              icon: true,
-            }
+            select: { id: true, key: true, name: true, icon: true, color: true },
           },
           tags: true,
           view_count: true,
@@ -128,19 +121,97 @@ export class PanelistSurveysService {
       }),
     ]);
 
-    // 7) ✅ Éligibilité + enrichissement (utilise checkEligibility corrigé)
-    const enriched = surveys
+    // 6.bis) ✅ Agrégations sociales bornées aux sondages affichés
+    let socialCounts: Array<{
+      survey_id: number;
+      likes_count: number;
+      comments_count: number;
+      shares_count: number;
+    }> = [];
+
+    const ids = surveys.map(s => s.id);
+    if (ids.length > 0) {
+      // Prisma.join pour éviter l'injection et générer (1,2,3)
+      const inList = Prisma.join(ids);
+
+      socialCounts = await this.prisma.$queryRaw<Array<{
+        survey_id: number;
+        likes_count: bigint;
+        comments_count: bigint;
+        shares_count: bigint;
+      }>>`
+        WITH survey_comments AS (
+          -- A) commentaires au niveau survey
+          SELECT c.id, c.target_id AS survey_id
+          FROM comments c
+          WHERE c.target_type = 'survey'
+
+          UNION ALL
+
+          -- B) commentaires au niveau user_survey, remontés au survey parent
+          SELECT c2.id, us.survey_id
+          FROM comments c2
+          JOIN user_surveys us
+            ON c2.target_type = 'survey'
+           AND c2.target_id   = us.id
+        )
+        SELECT 
+          s.id AS survey_id,
+          COALESCE(COUNT(DISTINCT l.id), 0)::int  AS likes_count,
+          COALESCE(COUNT(DISTINCT sc.id), 0)::int AS comments_count,
+          COALESCE(COUNT(DISTINCT sh.id), 0)::int AS shares_count
+        FROM surveys s
+        LEFT JOIN likes   l  ON l.target_id = s.id AND l.target_type = 'survey'
+        LEFT JOIN survey_comments sc ON sc.survey_id = s.id
+        LEFT JOIN shares  sh ON sh.target_id = s.id AND sh.target_type = 'survey'
+        WHERE s.id IN (${inList})
+        GROUP BY s.id
+      `.then(rows =>
+        rows.map(r => ({
+          survey_id: Number(r.survey_id),
+          likes_count: Number(r.likes_count),
+          comments_count: Number(r.comments_count),
+          shares_count: Number(r.shares_count),
+        }))
+      );
+    }
+
+    // 7) ✅ Map des counts sociaux
+    const countsMap = new Map(
+      socialCounts.map(sc => [
+        sc.survey_id,
+        { likes: sc.likes_count, comments: sc.comments_count, shares: sc.shares_count }
+      ])
+    );
+
+    // 8) ✅ Enrichir les surveys avec les counts sociaux
+    const surveysWithCounts = surveys.map(survey => {
+      const counts = countsMap.get(survey.id) || { likes: 0, comments: 0, shares: 0 };
+      return {
+        ...survey,
+        _count: {
+          ...survey._count,
+          ...counts, // ajoute likes/comments/shares
+        },
+      };
+    });
+
+    // 9) ✅ Éligibilité + enrichissement
+    const enriched = surveysWithCounts
       .map((survey) => {
         const us = userSurveysMap.get(survey.id);
 
+        // Vérifier éligibilité si pas encore participé
         if (!us && !this.checkEligibility(survey.target_criteria as any, user, userAge)) {
           return null;
         }
 
+        // Vérifier si le sondage est plein
         if (!us && survey.max_participants && survey.current_participants >= survey.max_participants) {
           return null;
         }
 
+        // Déterminer le statut
         const raw = us?.status || 'available';
         const my_status =
           raw === 'available' || raw === 'abandoned'
@@ -160,7 +231,7 @@ export class PanelistSurveysService {
       })
       .filter((s): s is NonNullable<typeof s> => !!s);
 
-    // 8) Filtrage par statut
+    // 10) Filtrage par statut
     let filtered = enriched;
     if (status && status !== 'all') {
       filtered = enriched.filter((s) => {
@@ -169,11 +240,11 @@ export class PanelistSurveysService {
       });
     }
 
-    // 9) Pagination finale
+    // 11) Pagination finale
     const totalFiltered = filtered.length;
     const paged = filtered.slice(0, limit);
 
-    // 10) Stats
+    // 12) Stats
     const stats = {
       available: filtered.filter((s) => s.my_status === 'none').length,
       in_progress: filtered.filter((s) => s.my_status === 'in_progress').length,
@@ -183,6 +254,7 @@ export class PanelistSurveysService {
         .reduce((sum, s) => sum + (s.points_reward ?? 0), 0),
     };
 
+    // 13) Retour
     return {
       data: paged,
       pagination: {
@@ -207,9 +279,7 @@ export class PanelistSurveysService {
     const [survey, userSurvey, user, completedCount] = await this.prisma.$transaction([
       this.prisma.survey.findUnique({
         where: { id: surveyId, status: 'active' },
-        include: {
-          category: true
-        }
+        include: { category: true },
       }),
       this.prisma.userSurvey.findUnique({
         where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
@@ -220,19 +290,15 @@ export class PanelistSurveysService {
         select: {
           id: true,
           country_id: true,
-          region_id: true,           // ✅ AJOUTÉ
-          city_id: true,             // ✅ AJOUTÉ
+          region_id: true,
+          city_id: true,
           city: true,
           gender: true,
           birth_date: true,
           profession_id: true,
-          profession: {              // ✅ AJOUTÉ
-            select: { key: true }
-          },
+          profession: { select: { key: true } },
           education_level_id: true,
-          education_level: {         // ✅ AJOUTÉ
-            select: { key: true }
-          },
+          education_level: { select: { key: true } },
           profile_data: true,
         },
       }),
@@ -392,10 +458,7 @@ export class PanelistSurveysService {
     ]);
 
     const totals = await this.prisma.userSurvey.aggregate({
-      _sum: {
-        points_awarded: true,
-        xp_awarded: true,
-      },
+      _sum: { points_awarded: true, xp_awarded: true },
       where: { user_id: userId, status: 'completed' },
     });
 
@@ -410,68 +473,50 @@ export class PanelistSurveysService {
   // ========================================================
   // HELPERS - CORRIGÉS
   // ========================================================
-
   private checkEligibility(
     targetCriteria: any,
-    user: any,  // Type élargi pour inclure les relations
+    user: any,
     userAge: number | null
   ): boolean {
     if (!targetCriteria || Object.keys(targetCriteria).length === 0) return true;
-
     const demo = targetCriteria.demographic_filters;
     if (!demo) return true;
 
-    // Pays
     if (demo.countries?.length && user.country_id) {
       if (!demo.countries.includes(user.country_id)) return false;
     }
-
-    // ✅ Régions (par ID)
     if (demo.regions?.length && user.region_id) {
       if (!demo.regions.includes(user.region_id)) return false;
     }
-
-    // ✅ Villes (par ID)
     if (demo.city_ids?.length && user.city_id) {
       if (!demo.city_ids.includes(user.city_id)) return false;
     }
-
-    // ✅ Villes (par nom - compatibilité)
     if (demo.cities?.length && user.city) {
       if (!demo.cities.includes(user.city)) return false;
     }
-
-    // Genre
     if (demo.genders?.length && user.gender) {
       if (!demo.genders.includes(user.gender)) return false;
     }
-
-    // Âge
     if (userAge !== null) {
       if (demo.age_min && userAge < demo.age_min) return false;
       if (demo.age_max && userAge > demo.age_max) return false;
     }
-
-    // ✅ Professions (par clé)
     if (demo.professions?.length && user.profession?.key) {
       if (!demo.professions.includes(user.profession.key)) return false;
     }
-
-    // ✅ Niveaux d'éducation (par clé)
     if (demo.education_levels?.length && user.education_level?.key) {
       if (!demo.education_levels.includes(user.education_level.key)) return false;
     }
-
     return true;
   }
 
   private getOrderBy(sort: ListSort, order: ListOrder): Prisma.SurveyOrderByWithRelationInput {
     const dir = order as Prisma.SortOrder;
     switch (sort) {
-      case 'reward': return { points_reward: dir };
+      case 'reward':   return { points_reward: dir };
       case 'duration': return { estimated_duration: dir };
-      case 'popular': return { view_count: dir };
-      default: return { published_at: dir };
+      case 'popular':  return { view_count: dir };
+      default:         return { published_at: dir };
     }
   }
 

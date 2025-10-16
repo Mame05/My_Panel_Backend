@@ -1,5 +1,5 @@
 // prisma/schema.prisma
-// Schéma Prisma complet avec tables référentielles et locations
+// Schéma Prisma corrigé - Compatible avec migration V3
 
 generator client {
   provider      = "prisma-client-js"
@@ -28,6 +28,7 @@ model Country {
   regions        Region[]
   users          User[]
   paymentMethods PaymentMethod[]
+  participants   PaymentParticipant[] // ✅ AJOUTÉ
 
   @@index([code])
   @@index([is_active])
@@ -41,7 +42,6 @@ model Region {
   country_id Int
   country    Country @relation(fields: [country_id], references: [id])
 
-  // Métadonnées utiles
   is_capital Boolean @default(false)
   is_urban   Boolean @default(true)
   population Int?
@@ -68,7 +68,6 @@ model City {
   region_id Int
   region    Region @relation(fields: [region_id], references: [id])
 
-  // Métadonnées
   population  Int?
   is_major    Boolean @default(false)
   latitude    Float?
@@ -162,11 +161,9 @@ model User {
   phone         String? @db.VarChar(20)
   password_hash String  @db.VarChar(255)
 
-  // Profile
   gender     String?   @db.VarChar(20)
   birth_date DateTime? @db.Date
 
-  // Relations avec tables référentielles
   profession_id      Int?
   profession         Profession?     @relation(fields: [profession_id], references: [id])
   education_level_id Int?
@@ -174,19 +171,16 @@ model User {
 
   profile_data Json @default("{}")
 
-  // Gamification
   xp               Int @default(0)
   level            Int @default(1)
   next_level_xp    Int @default(100)
   total_points     Int @default(0)
   available_points Int @default(0)
 
-  // Status & Verification
   status         String  @default("active") @db.VarChar(20)
   email_verified Boolean @default(false)
   phone_verified Boolean @default(false)
 
-  // Localisation
   country_id Int?
   country    Country? @relation(fields: [country_id], references: [id])
 
@@ -199,28 +193,23 @@ model User {
   city    String? @db.VarChar(100)
   address String? @db.VarChar(255)
 
-  // Referral system
   parent_user_id Int?
   parent_user    User?   @relation("UserReferrals", fields: [parent_user_id], references: [id])
   referred_users User[]  @relation("UserReferrals")
   referral_code  String? @unique @db.VarChar(20)
 
-  // Preferences
   language           String @default("fr") @db.VarChar(5)
   timezone           String @default("Africa/Dakar") @db.VarChar(50)
   notification_prefs Json   @default("{}")
 
-  // Timestamps
   created_at    DateTime  @default(now())
   updated_at    DateTime  @updatedAt
   last_login_at DateTime?
   legacy_id     Int?      @unique
 
-  // RBAC
   role_id Int?
   role    Role? @relation(fields: [role_id], references: [id])
 
-  // Anti-fraude
   device_fingerprint_id Int?
   device_fingerprint    DeviceFingerprint?    @relation(fields: [device_fingerprint_id], references: [id])
   registration_attempts RegistrationAttempt[]
@@ -230,7 +219,6 @@ model User {
   verification_level  String  @default("basic") @db.VarChar(20)
   fraud_score         Float   @default(0) @db.Real
 
-  // Sécurité
   sessions              UserSession[]
   security_events       SecurityEvent[]
   resolved_events       SecurityEvent[] @relation("SecurityEventResolver")
@@ -243,7 +231,6 @@ model User {
   phone_verified_at DateTime?
   email_verified_at DateTime?
 
-  // Relations
   user_surveys     UserSurvey[]
   user_badges      UserBadge[]
   xpTransactions   XpTransaction[]
@@ -374,11 +361,12 @@ model Badge {
   name        String  @db.VarChar(100)
   description String? @db.Text
   icon        String? @db.VarChar(255)
+  image_url   String? @db.VarChar(500) // ✅ AJOUTÉ
   color       String? @db.VarChar(20)
   legacy_id   Int?    @unique
 
   xp_required Int    @default(0)
-  conditions  Json   @default("{}")
+  criteria    Json   @default("{}") // ✅ RENOMMÉ de "conditions"
   rarity      String @default("common") @db.VarChar(20)
 
   is_active  Boolean @default(true)
@@ -396,12 +384,13 @@ model Badge {
 }
 
 model UserBadge {
-  id        Int      @id @default(autoincrement())
-  user_id   Int
-  badge_id  Int
-  earned_at DateTime @default(now())
-  legacy_id Int?     @unique
-  progress  Json     @default("{}")
+  id            Int      @id @default(autoincrement())
+  user_id       Int
+  badge_id      Int
+  earned_at     DateTime @default(now())
+  legacy_id     Int?     @unique
+  progress_data Json     @default("{}") // ✅ RENOMMÉ de "progress"
+  is_visible    Boolean  @default(true) // ✅ AJOUTÉ
 
   user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
   badge Badge @relation(fields: [badge_id], references: [id], onDelete: Cascade)
@@ -606,8 +595,9 @@ model PaymentMethod {
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
 
-  country          Country?         @relation(fields: [country_id], references: [id])
+  country          Country?             @relation(fields: [country_id], references: [id])
   payment_requests PaymentRequest[]
+  participants     PaymentParticipant[] // ✅ AJOUTÉ
 
   @@index([type])
   @@index([provider])
@@ -616,9 +606,39 @@ model PaymentMethod {
   @@map("payment_methods")
 }
 
+// ✅ NOUVEAU MODÈLE AJOUTÉ
+model PaymentParticipant {
+  id                Int     @id @default(autoincrement())
+  firstname         String  @db.VarChar(100)
+  lastname          String  @db.VarChar(100)
+  phone             String  @db.VarChar(20)
+  email             String? @db.VarChar(255)
+  country_id        Int?
+  payment_method_id Int?
+
+  metadata  Json    @default("{}")
+  is_active Boolean @default(true)
+  legacy_id Int?    @unique
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  country          Country?         @relation(fields: [country_id], references: [id])
+  payment_method   PaymentMethod?   @relation(fields: [payment_method_id], references: [id])
+  payment_requests PaymentRequest[]
+
+  @@index([phone])
+  @@index([email])
+  @@index([country_id])
+  @@index([payment_method_id])
+  @@index([is_active])
+  @@map("payment_participants")
+}
+
 model PaymentRequest {
-  id                Int @id @default(autoincrement())
-  user_id           Int
+  id                Int  @id @default(autoincrement())
+  user_id           Int? // ✅ RENDU NULLABLE
+  participant_id    Int? // ✅ AJOUTÉ
   payment_method_id Int
 
   amount_requested Int
@@ -643,10 +663,12 @@ model PaymentRequest {
   disburse_token String? @db.VarChar(255)
   transaction_id String? @db.VarChar(255)
 
-  user           User          @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  payment_method PaymentMethod @relation(fields: [payment_method_id], references: [id])
+  user           User?               @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  participant    PaymentParticipant? @relation(fields: [participant_id], references: [id]) // ✅ AJOUTÉ
+  payment_method PaymentMethod       @relation(fields: [payment_method_id], references: [id])
 
   @@index([user_id])
+  @@index([participant_id]) // ✅ AJOUTÉ
   @@index([payment_method_id])
   @@index([status])
   @@index([reference])
@@ -922,7 +944,7 @@ model SmsLog {
   id                Int     @id @default(autoincrement())
   phone             String  @db.VarChar(20)
   message           String  @db.Text
-  status            String  @db.VarChar(20) // 'success', 'failed', 'error'
+  status            String  @db.VarChar(20)
   provider          String  @default("afriksms") @db.VarChar(50)
   provider_response String? @db.Text
   resource_id       String? @db.VarChar(100)
@@ -940,8 +962,8 @@ model SmsLog {
 model OtpCode {
   id    Int    @id @default(autoincrement())
   phone String @db.VarChar(20)
-  code  String @db.VarChar(255) // Hashé avec SHA-256
-  type  String @db.VarChar(50) // 'phone_verification', 'password_reset', 'login_2fa', 'account_activation'
+  code  String @db.VarChar(255)
+  type  String @db.VarChar(50)
 
   user_id Int?
   user    User? @relation(fields: [user_id], references: [id], onDelete: Cascade)

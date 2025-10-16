@@ -419,8 +419,9 @@ export class AuthService {
     };
   }
 
+
   /**
-   * Récupérer le profil complet de l'utilisateur - VERSION CORRIGÉE
+   * Récupérer le profil complet de l'utilisateur - VERSION AVEC TOUTES LES RELATIONS
    */
   async getProfile(userId: number) {
     console.log('🔍 AUTH SERVICE - Getting profile for user:', userId);
@@ -428,8 +429,305 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       include: {
+        // ✅ Pays
+        country: {
+          select: { id: true, name: true, code: true, short_name: true },
+        },
+        // ✅ AJOUTÉ - Région
+        region: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            country_id: true,
+            is_capital: true,
+            is_urban: true
+          },
+        },
+        // ✅ AJOUTÉ - Ville
+        city_ref: {
+          select: {
+            id: true,
+            code: true,
+            name: true,
+            region_id: true,
+            is_major: true,
+            population: true
+          },
+        },
+        // ✅ AJOUTÉ - Profession
+        profession: {
+          select: {
+            id: true,
+            key: true,
+            name: true,
+            icon: true,
+            category: true
+          },
+        },
+        // ✅ AJOUTÉ - Niveau d'éducation
+        education_level: {
+          select: {
+            id: true,
+            key: true,
+            name: true,
+            level: true,
+            icon: true
+          },
+        },
+        // Rôle avec permissions
+        role: {
+          include: {
+            permissions: {
+              where: { is_active: true },
+              include: {
+                permission: {
+                  select: {
+                    id: true,
+                    key: true,
+                    resource: true,
+                    name: true,
+                    description: true,
+                    is_active: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+        // Badges récents
+        user_badges: {
+          take: 10,
+          include: {
+            badge: {
+              select: {
+                id: true,
+                name: true,
+                icon: true,
+                color: true,
+                rarity: true,
+              },
+            },
+          },
+          orderBy: { earned_at: 'desc' },
+        },
+        // Compteurs
+        _count: {
+          select: {
+            user_surveys: { where: { status: 'completed' } },
+            payment_requests: { where: { status: 'completed' } },
+            referred_users: true,
+          },
+        },
+      },
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    console.log('✅ AUTH SERVICE - User found:', {
+      userId: user.id,
+      email: user.email,
+      role: user.role?.key,
+      permissionsCount: user.role?.permissions?.length || 0,
+      hasRegion: !!user.region,
+      hasCity: !!user.city_ref,
+      hasProfession: !!user.profession,
+      hasEducationLevel: !!user.education_level,
+    });
+
+    // Extraire les permissions
+    const permissions = this.extractUserPermissions(user.role);
+
+    console.log('🔑 AUTH SERVICE - Extracted permissions:', {
+      permissionsArray: permissions,
+      rolePermissionsCount: user.role?.permissions?.length || 0,
+    });
+
+    // Exclure le mot de passe et autres données sensibles
+    const {
+      password_hash,
+      device_fingerprint_id,
+      registration_ip,
+      two_factor_secret,
+      ...userProfile
+    } = user;
+
+    // Format de la réponse
+    const response = {
+      ...userProfile,
+      phone: user.phone || undefined,
+
+      // Permissions en array
+      permissions,
+
+      // Rôle avec permissions formatées
+      role: user.role
+        ? {
+          id: user.role.id,
+          name: user.role.name,
+          key: user.role.key,
+          permissions:
+            user.role.permissions?.map((rolePermission) => ({
+              id: rolePermission.id,
+              role_id: rolePermission.role_id,
+              permission_id: rolePermission.permission_id,
+              can_create: rolePermission.can_create,
+              can_read: rolePermission.can_read,
+              can_update: rolePermission.can_update,
+              can_delete: rolePermission.can_delete,
+              can_export: rolePermission.can_export,
+              can_approve: rolePermission.can_approve,
+              can_publish: rolePermission.can_publish,
+              is_active: rolePermission.is_active,
+              permission: {
+                id: rolePermission.permission.id,
+                name: rolePermission.permission.name,
+                key: rolePermission.permission.key,
+                resource: rolePermission.permission.resource,
+                description: rolePermission.permission.description,
+                is_active: rolePermission.permission.is_active,
+              },
+            })) || [],
+        }
+        : null,
+
+      // Statistiques
+      stats: {
+        surveys_completed: user._count.user_surveys,
+        payments_completed: user._count.payment_requests,
+        referrals_count: user._count.referred_users,
+        badges_count: user.user_badges.length,
+      },
+    };
+
+    console.log('📤 AUTH SERVICE - Response formatted:', {
+      userId: response.id,
+      email: response.email,
+      role: response.role?.key,
+      permissionsInArray: response.permissions.length,
+      permissionsInRole: response.role?.permissions?.length || 0,
+      hasRegion: !!response.region,
+      hasCity: !!response.city_ref,
+      hasProfession: !!response.profession,
+      hasEducationLevel: !!response.education_level,
+    });
+
+    return response;
+  }
+
+  /**
+   * Modifier le profil utilisateur - VERSION CORRIGÉE COMPLÈTE
+   * Accepte tous les champs incluant regionId, cityId, professionId, educationLevelId
+   */
+  async updateProfile(userId: number, updateDto: UpdateProfileDto) {
+    console.log('🔄 UPDATE PROFILE - Starting for user:', userId);
+    console.log('📦 UPDATE PROFILE - DTO received:', updateDto);
+
+    // 1. Vérifier que l'utilisateur existe
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId }
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    // 2. Si changement de téléphone, vérifier unicité
+    if (updateDto.phone) {
+      const normalizedPhone = this.normalizePhone(updateDto.phone);
+
+      const existingUser = await this.prisma.user.findFirst({
+        where: {
+          phone: normalizedPhone,
+          id: { not: userId },
+        },
+      });
+
+      if (existingUser) {
+        throw new ConflictException('Ce numéro de téléphone est déjà utilisé');
+      }
+
+      // Utiliser le téléphone normalisé
+      updateDto.phone = normalizedPhone;
+    }
+
+    // 3. Préparer les données à mettre à jour
+    // IMPORTANT: Mapper les noms camelCase du DTO vers les noms snake_case de Prisma
+    const updateData: any = {};
+
+    // Champs basiques (noms identiques)
+    if (updateDto.firstname !== undefined) {
+      updateData.firstname = updateDto.firstname;
+    }
+    if (updateDto.lastname !== undefined) {
+      updateData.lastname = updateDto.lastname;
+    }
+    if (updateDto.email !== undefined) {
+      updateData.email = updateDto.email;
+    }
+    if (updateDto.phone !== undefined) {
+      updateData.phone = updateDto.phone;
+    }
+    if (updateDto.gender !== undefined) {
+      updateData.gender = updateDto.gender;
+    }
+    if (updateDto.city !== undefined) {
+      updateData.city = updateDto.city;
+    }
+    if (updateDto.language !== undefined) {
+      updateData.language = updateDto.language;
+    }
+
+    // ✅ Champs avec mapping camelCase → snake_case
+    if (updateDto.birthDate !== undefined) {
+      updateData.birth_date = new Date(updateDto.birthDate);
+    }
+    if (updateDto.countryId !== undefined) {
+      updateData.country_id = updateDto.countryId;
+    }
+    if (updateDto.regionId !== undefined) {
+      updateData.region_id = updateDto.regionId;
+    }
+    if (updateDto.cityId !== undefined) {
+      updateData.city_id = updateDto.cityId;
+    }
+    if (updateDto.professionId !== undefined) {
+      updateData.profession_id = updateDto.professionId;
+    }
+    if (updateDto.educationLevelId !== undefined) {
+      updateData.education_level_id = updateDto.educationLevelId;
+    }
+
+    // 4. Si changement de téléphone, réinitialiser la vérification
+    if (updateDto.phone && updateDto.phone !== user.phone) {
+      updateData.phone_verified = false;
+      updateData.phone_verified_at = null;
+      console.log('📞 UPDATE PROFILE - Phone changed, resetting verification');
+    }
+
+    console.log('💾 UPDATE PROFILE - Data to update:', updateData);
+
+    // 5. Mettre à jour l'utilisateur dans la base de données
+    const updatedUser = await this.prisma.user.update({
+      where: { id: userId },
+      data: updateData,
+      include: {
         country: {
           select: { id: true, name: true, code: true },
+        },
+        region: {
+          select: { id: true, code: true, name: true, country_id: true },
+        },
+        city_ref: {
+          select: { id: true, code: true, name: true, region_id: true },
+        },
+        profession: {
+          select: { id: true, key: true, name: true, icon: true, category: true },
+        },
+        education_level: {
+          select: { id: true, key: true, name: true, level: true, icon: true },
         },
         role: {
           include: {
@@ -450,167 +748,12 @@ export class AuthService {
             },
           },
         },
-        user_badges: {
-          take: 10,
-          include: {
-            badge: {
-              select: {
-                id: true,
-                name: true,
-                icon: true,
-                color: true,
-                rarity: true,
-              },
-            },
-          },
-          orderBy: { earned_at: 'desc' },
-        },
-        _count: {
-          select: {
-            user_surveys: { where: { status: 'completed' } },
-            payment_requests: { where: { status: 'completed' } },
-            referred_users: true,
-          },
-        },
       },
     });
 
-    if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé');
-    }
+    console.log('✅ UPDATE PROFILE - User updated successfully');
 
-    console.log('✅ AUTH SERVICE - User found:', {
-      userId: user.id,
-      email: user.email,
-      role: user.role?.key,
-      permissionsCount: user.role?.permissions?.length || 0,
-    });
-
-    // 🔧 FIX : Extraire les permissions comme avant mais AUSSI les garder dans role
-    const permissions = this.extractUserPermissions(user.role);
-
-    console.log('🔑 AUTH SERVICE - Extracted permissions:', {
-      permissionsArray: permissions,
-      rolePermissionsCount: user.role?.permissions?.length || 0,
-    });
-
-    // Exclure le mot de passe et autres données sensibles
-    const {
-      password_hash,
-      device_fingerprint_id,
-      registration_ip,
-      ...userProfile
-    } = user;
-
-    // 🎯 FORMAT CORRIGÉ - Inclure les permissions dans ROLE ET en array
-    const response = {
-      ...userProfile,
-      phone: user.phone || undefined,
-
-      // 🔑 PERMISSIONS EN ARRAY (pour compatibilité)
-      permissions,
-
-      // 🔑 RÔLE AVEC PERMISSIONS FORMATÉES (pour votre frontend Angular)
-      role: user.role
-        ? {
-            id: user.role.id,
-            name: user.role.name,
-            key: user.role.key,
-            // 🎯 PERMISSIONS DANS LE RÔLE - FORMAT EXACT ATTENDU PAR ANGULAR
-            permissions:
-              user.role.permissions?.map((rolePermission) => ({
-                id: rolePermission.id,
-                role_id: rolePermission.role_id,
-                permission_id: rolePermission.permission_id,
-                can_create: rolePermission.can_create,
-                can_read: rolePermission.can_read,
-                can_update: rolePermission.can_update,
-                can_delete: rolePermission.can_delete,
-                can_export: rolePermission.can_export,
-                can_approve: rolePermission.can_approve,
-                can_publish: rolePermission.can_publish,
-                is_active: rolePermission.is_active,
-                permission: {
-                  id: rolePermission.permission.id,
-                  name: rolePermission.permission.name,
-                  key: rolePermission.permission.key,
-                  resource: rolePermission.permission.resource,
-                  description: rolePermission.permission.description,
-                  is_active: rolePermission.permission.is_active,
-                },
-              })) || [],
-          }
-        : null,
-
-      stats: {
-        surveys_completed: user._count.user_surveys,
-        payments_completed: user._count.payment_requests,
-        referrals_count: user._count.referred_users,
-        badges_count: user.user_badges.length,
-      },
-    };
-
-    console.log('📤 AUTH SERVICE - Response formatted:', {
-      userId: response.id,
-      email: response.email,
-      role: response.role?.key,
-      permissionsInArray: response.permissions.length,
-      permissionsInRole: response.role?.permissions?.length || 0,
-    });
-
-    return response;
-  }
-
-  /**
-   * Modifier le profil utilisateur
-   */
-  async updateProfile(userId: number, updateDto: UpdateProfileDto) {
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) {
-      throw new NotFoundException('Utilisateur non trouvé');
-    }
-
-    // Si changement de téléphone, vérifier unicité
-    if (updateDto.phone) {
-      const normalizedPhone = this.normalizePhone(updateDto.phone);
-      const existingUser = await this.prisma.user.findFirst({
-        where: {
-          phone: normalizedPhone,
-          id: { not: userId },
-        },
-      });
-
-      if (existingUser) {
-        throw new ConflictException('Ce numéro de téléphone est déjà utilisé');
-      }
-
-      updateDto.phone = normalizedPhone;
-    }
-
-    // Préparer les données à mettre à jour
-    const updateData: any = { ...updateDto };
-
-    // Correction: birthDate au lieu de birth_date
-    if (updateDto.birthDate) {
-      updateData.birth_date = new Date(updateDto.birthDate);
-      delete updateData.birthDate; // Supprimer l'ancien champ
-    }
-
-    // Si changement de téléphone, réinitialiser la vérification
-    if (updateDto.phone && updateDto.phone !== user.phone) {
-      updateData.phone_verified = false;
-    }
-
-    const updatedUser = await this.prisma.user.update({
-      where: { id: userId },
-      data: updateData,
-      include: {
-        country: true,
-        role: true,
-      },
-    });
-
-    // Log modification profil
+    // 6. Log modification profil pour sécurité
     await this.securityService.logEvent({
       user_id: userId,
       event_type: 'update_profile',
@@ -619,15 +762,28 @@ export class AuthService {
       ip_address: '127.0.0.1', // TODO: récupérer IP de la requête
       metadata: {
         updated_fields: Object.keys(updateDto),
+        has_phone_change: !!updateDto.phone && updateDto.phone !== user.phone,
       },
     });
 
+    // 7. Retourner l'utilisateur sans données sensibles
     const {
       password_hash,
       device_fingerprint_id,
       registration_ip,
+      two_factor_secret,
       ...userWithoutSensitiveData
     } = updatedUser;
+
+    console.log('📤 UPDATE PROFILE - Returning updated user:', {
+      id: userWithoutSensitiveData.id,
+      email: userWithoutSensitiveData.email,
+      region_id: userWithoutSensitiveData.region_id,
+      city_id: userWithoutSensitiveData.city_id,
+      profession_id: userWithoutSensitiveData.profession_id,
+      education_level_id: userWithoutSensitiveData.education_level_id,
+    });
+
     return userWithoutSensitiveData;
   }
 
@@ -812,12 +968,59 @@ export class AuthService {
         throw new UnauthorizedException('Type de token invalide');
       }
 
-      // 3. Récupérer l'utilisateur complet avec rôle et permissions
+      // 3. Récupérer l'utilisateur complet avec TOUTES les relations
       console.log('🔍 SERVICE - Fetching user with ID:', payload.sub);
 
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
         include: {
+          // ✅ Pays
+          country: {
+            select: { id: true, name: true, code: true, short_name: true },
+          },
+          // ✅ Région
+          region: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              country_id: true,
+              is_capital: true,
+              is_urban: true
+            },
+          },
+          // ✅ Ville
+          city_ref: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              region_id: true,
+              is_major: true,
+              population: true
+            },
+          },
+          // ✅ Profession
+          profession: {
+            select: {
+              id: true,
+              key: true,
+              name: true,
+              icon: true,
+              category: true
+            },
+          },
+          // ✅ Niveau d'éducation
+          education_level: {
+            select: {
+              id: true,
+              key: true,
+              name: true,
+              level: true,
+              icon: true
+            },
+          },
+          // Rôle avec permissions
           role: {
             include: {
               permissions: {
@@ -855,6 +1058,10 @@ export class AuthService {
         email: user.email,
         status: user.status,
         role: user.role?.key,
+        hasRegion: !!user.region,
+        hasCity: !!user.city_ref,
+        hasProfession: !!user.profession,
+        hasEducationLevel: !!user.education_level,
       });
 
       // 4. Vérifier si l'ancienne session existe et la mettre à jour
@@ -900,7 +1107,7 @@ export class AuthService {
             country: clientInfo.country,
             city: clientInfo.city,
             is_active: true,
-            login_at: new Date(), // Nouveau login via refresh
+            login_at: new Date(),
             last_activity: new Date(),
           },
         });
@@ -939,35 +1146,43 @@ export class AuthService {
           status: user.status,
           emailVerified: user.email_verified,
           phoneVerified: user.phone_verified,
+
+          // ✅ Relations complètes
+          country: user.country || undefined,
+          region: user.region || undefined,
+          city_ref: user.city_ref || undefined,
+          profession: user.profession || undefined,
+          education_level: user.education_level || undefined,
+
+          // Rôle avec permissions
           role: user.role
             ? {
-                id: user.role.id,
-                name: user.role.name,
-                key: user.role.key,
-                // ✅ INCLURE LES PERMISSIONS FORMATÉES
-                permissions:
-                  user.role.permissions?.map((rolePermission) => ({
-                    id: rolePermission.id,
-                    role_id: rolePermission.role_id,
-                    permission_id: rolePermission.permission_id,
-                    can_create: rolePermission.can_create,
-                    can_read: rolePermission.can_read,
-                    can_update: rolePermission.can_update,
-                    can_delete: rolePermission.can_delete,
-                    can_export: rolePermission.can_export,
-                    can_approve: rolePermission.can_approve,
-                    can_publish: rolePermission.can_publish,
-                    is_active: rolePermission.is_active,
-                    permission: {
-                      id: rolePermission.permission.id,
-                      name: rolePermission.permission.name,
-                      key: rolePermission.permission.key,
-                      resource: rolePermission.permission.resource,
-                      description: rolePermission.permission.description,
-                      is_active: rolePermission.permission.is_active,
-                    },
-                  })) || [],
-              }
+              id: user.role.id,
+              name: user.role.name,
+              key: user.role.key,
+              permissions:
+                user.role.permissions?.map((rolePermission) => ({
+                  id: rolePermission.id,
+                  role_id: rolePermission.role_id,
+                  permission_id: rolePermission.permission_id,
+                  can_create: rolePermission.can_create,
+                  can_read: rolePermission.can_read,
+                  can_update: rolePermission.can_update,
+                  can_delete: rolePermission.can_delete,
+                  can_export: rolePermission.can_export,
+                  can_approve: rolePermission.can_approve,
+                  can_publish: rolePermission.can_publish,
+                  is_active: rolePermission.is_active,
+                  permission: {
+                    id: rolePermission.permission.id,
+                    name: rolePermission.permission.name,
+                    key: rolePermission.permission.key,
+                    resource: rolePermission.permission.resource,
+                    description: rolePermission.permission.description,
+                    is_active: rolePermission.permission.is_active,
+                  },
+                })) || [],
+            }
             : undefined,
           createdAt: user.created_at,
           lastLoginAt: user.last_login_at || undefined,
@@ -980,6 +1195,10 @@ export class AuthService {
         hasNewAccessToken: !!response.accessToken,
         hasNewRefreshToken: !!response.refreshToken,
         permissionsCount: user.role?.permissions?.length || 0,
+        hasRegion: !!user.region,
+        hasCity: !!user.city_ref,
+        hasProfession: !!user.profession,
+        hasEducationLevel: !!user.education_level,
       });
 
       return response;

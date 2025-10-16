@@ -260,8 +260,9 @@ export class UpdateProfileDto {
   @IsDateString()
   birthDate?: string;
 
+  // ✅ ANCIEN CHAMP (texte libre) - OPTIONNEL pour compatibilité
   @ApiPropertyOptional({
-    description: 'Profession',
+    description: 'Profession (texte libre)',
     example: 'Développeur'
   })
   @IsOptional()
@@ -269,8 +270,18 @@ export class UpdateProfileDto {
   @MaxLength(100)
   profession?: string;
 
+  // ✅ NOUVEAU CHAMP (ID de la profession)
   @ApiPropertyOptional({
-    description: 'Niveau d\'éducation',
+    description: 'ID de la profession',
+    example: 2
+  })
+  @IsOptional()
+  @IsInt()
+  professionId?: number;
+
+  // ✅ ANCIEN CHAMP (texte libre) - OPTIONNEL pour compatibilité
+  @ApiPropertyOptional({
+    description: 'Niveau d\'éducation (texte libre)',
     example: 'Universitaire'
   })
   @IsOptional()
@@ -278,14 +289,33 @@ export class UpdateProfileDto {
   @MaxLength(50)
   educationLevel?: string;
 
+  // ✅ NOUVEAU CHAMP (ID du niveau d'éducation)
   @ApiPropertyOptional({
-    description: 'Ville',
+    description: 'ID du niveau d\'éducation',
+    example: 3
+  })
+  @IsOptional()
+  @IsInt()
+  educationLevelId?: number;
+
+  // ✅ ANCIEN CHAMP (texte libre ville)
+  @ApiPropertyOptional({
+    description: 'Ville (texte libre)',
     example: 'Dakar'
   })
   @IsOptional()
   @IsString()
   @MaxLength(100)
   city?: string;
+
+  // ✅ NOUVEAU CHAMP (ID de la ville)
+  @ApiPropertyOptional({
+    description: 'ID de la ville',
+    example: 5
+  })
+  @IsOptional()
+  @IsInt()
+  cityId?: number;
 
   @ApiPropertyOptional({
     description: 'ID du pays',
@@ -295,6 +325,15 @@ export class UpdateProfileDto {
   @IsInt()
   countryId?: number;
 
+  // ✅ NOUVEAU CHAMP (ID de la région)
+  @ApiPropertyOptional({
+    description: 'ID de la région',
+    example: 1
+  })
+  @IsOptional()
+  @IsInt()
+  regionId?: number;
+
   @ApiPropertyOptional({
     description: 'Langue préférée',
     example: 'fr'
@@ -303,6 +342,15 @@ export class UpdateProfileDto {
   @IsString()
   @IsIn(['fr', 'en'])
   language?: string;
+
+  @ApiPropertyOptional({
+    description: 'Adresse complète',
+    example: 'Rue 10, Plateau'
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  address?: string;
 }
 
 // ===== DTOs AVANCÉS =====

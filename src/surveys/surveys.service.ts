@@ -1423,7 +1423,7 @@ export class SurveysService {
         if (existingBadgeIds.includes(badge.id)) continue;
 
         let shouldAward = false;
-        const conditions = badge.conditions as any;
+        const conditions = badge.criteria as any;
 
         if (conditions.surveys_completed && completedSurveys >= conditions.surveys_completed) {
           shouldAward = true;
@@ -1438,7 +1438,7 @@ export class SurveysService {
             data: {
               user_id: userId,
               badge_id: badge.id,
-              progress: {}
+              progress_data: {}
             }
           });
         }

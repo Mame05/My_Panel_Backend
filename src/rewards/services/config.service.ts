@@ -1,5 +1,5 @@
 // ===== 4. src/rewards/services/config.service.ts =====
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 
 import { XP_CONFIG_KEYS } from '../enums/reward.enums';
 import { PrismaService } from '../../../prisma/prisma.service';
@@ -128,4 +128,91 @@ export class ConfigService {
     this.configCache.set(key, value);
     this.cacheExpiry.set(key, Date.now() + this.CACHE_TTL);
   }
+
+
+
+  /**
+   * 🔄 NOUVEAU - Mise à jour de la configuration XP
+   */
+  async updateXpConfig(config: Record<string, number>): Promise<{
+    updated: number;
+    errors: string[];
+  }> {
+    const updated: string[] = [];
+    const errors: string[] = [];
+
+    try {
+      // Valider que toutes les clés commencent par XP_
+      for (const [key, value] of Object.entries(config)) {
+        if (!key.startsWith('XP_')) {
+          errors.push(`Clé invalide: ${key} (doit commencer par XP_)`);
+          continue;
+        }
+
+        // Valider que la valeur est positive
+        if (typeof value !== 'number' || value < 0) {
+          errors.push(`Valeur invalide pour ${key}: ${value} (doit être >= 0)`);
+          continue;
+        }
+
+        try {
+          // Upsert dans la base de données
+          await this.prisma.appSetting.upsert({
+            where: { key },
+            update: {
+              value: String(value),
+              updated_at: new Date()
+            },
+            create: {
+              key,
+              value: String(value),
+              type: 'number',
+              description: `XP pour ${key.replace('XP_', '').toLowerCase()}`,
+              is_public: false
+            }
+          });
+
+          // Invalider le cache pour cette clé
+          this.invalidateCache(key);
+          updated.push(key);
+
+          this.logger.log(`Updated ${key}: ${value}`);
+        } catch (error) {
+          this.logger.error(`Error updating ${key}:`, error);
+          errors.push(`Erreur lors de la mise à jour de ${key}: ${error.message}`);
+        }
+      }
+
+      return {
+        updated: updated.length,
+        errors
+      };
+    } catch (error) {
+      this.logger.error('Error updating XP config:', error);
+      throw new BadRequestException('Erreur lors de la mise à jour de la configuration');
+    }
+  }
+
+  /**
+   * 🔄 NOUVEAU - Réinitialisation aux valeurs par défaut
+   */
+  /**
+   * 🔄 NOUVEAU - Réinitialisation aux valeurs par défaut
+   */
+  async resetXpConfig(): Promise<{
+    reset: number;
+    errors: string[];
+  }> {
+    const defaultConfig = this.getDefaultXpConfig();
+    const result = await this.updateXpConfig(defaultConfig);
+
+    // Transformer 'updated' en 'reset' pour correspondre au type de retour
+    return {
+      reset: result.updated,
+      errors: result.errors
+    };
+  }
+
+
+
 }

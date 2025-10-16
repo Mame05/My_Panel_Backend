@@ -6,11 +6,16 @@ import { PaymentAdminController } from './controllers/payment-admin.controller';
 import { PaymentService } from './services/payment.service';
 import { PayDunyaProvider } from './providers/paydunya.provider';
 import { PrismaModule } from '../../prisma/prisma.module';
+import {
+  PaymentRateLimitGuard,
+} from './guards/payment-rate-limit.guard';
+import { AuthModule } from '../auth/auth.module';
 
 @Module({
   imports: [
     ConfigModule,
-    PrismaModule
+    PrismaModule,
+    AuthModule
   ],
   controllers: [
     PaymentController,
@@ -18,7 +23,11 @@ import { PrismaModule } from '../../prisma/prisma.module';
   ],
   providers: [
     PaymentService,
-    PayDunyaProvider
+    PayDunyaProvider,
+
+    // ✅ AJOUTER ces providers
+    PaymentRateLimitGuard,
+
   ],
   exports: [PaymentService],
 })
