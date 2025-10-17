@@ -1,1 +1,0 @@
-web: npm run build && npm run prisma:push && npm run start
