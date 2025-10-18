@@ -7,8 +7,11 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "nest build",
-    "start": "npx prisma db push --accept-data-loss && node dist/main",
-    "postinstall": "prisma generate",
+    "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
+    "start": "nest start",
+    "start:dev": "nest start --watch",
+    "start:debug": "nest start --debug --watch",
+    "start:prod": "node dist/main",
     "lint": "eslint \"{src,apps,libs,test}/**/*.ts\" --fix",
     "test": "jest",
     "test:watch": "jest --watch",
@@ -25,7 +28,6 @@
     "test:js": "node migration-scripts/test-js.js",
     "migrate:step": "node migration-scripts/migrate-all.js step",
     "migrate:final": "node migration-scripts/final-complete-migration.js",
-    "migrate:final-v2": "node migration-scripts/final-complete-migration-v2.js",
     "migrate:robust": "node migration-scripts/migrate-robust.js",
     "migrate:smart": "node migration-scripts/smart-payment-migration.js",
     "migrate:perfect": "node migration-scripts/perfect-migration.js",
@@ -34,10 +36,8 @@
     "diagnose": "node migration-scripts/precise-diagnostic.js",
     "migrate:rbac": "node migration-scripts/migrate-rbac-complete.js",
     "seed:rbac": "ts-node src/scripts/seed-rbac.ts",
-    "setup:rbac": "node setup-modern-rbac.js",
-    "fix:passwords": "node migration-scripts/fix-password-hashes.js"
+    "setup:rbac": "node setup-modern-rbac.js"
   },
-  
   "dependencies": {
     "@nestjs/bull": "^11.0.2",
     "@nestjs/cache-manager": "^3.0.1",
