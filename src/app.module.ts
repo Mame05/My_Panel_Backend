@@ -21,6 +21,7 @@ import { SecurityModule } from './security/security.module';
 import { DashboardModule } from './dashboard/dashboard.module';
 import { PaymentModule } from './payments/payment.module';
 import { ReferenceDataModule } from './reference-data/reference-data.module';
+import { AnalysisModule } from './survey-analysis/analysis.module';
 // import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
@@ -59,6 +60,7 @@ import { ReferenceDataModule } from './reference-data/reference-data.module';
     DashboardModule,
     PaymentModule,
     ReferenceDataModule,
+    AnalysisModule,
 
 
   ],

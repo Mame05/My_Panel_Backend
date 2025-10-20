@@ -9,9 +9,10 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { DashboardService } from './dashboard.service';
 import { PanelistDashboardController } from './panelist-dashboard.controller';
 import { PanelistDashboardService } from './panelist-dashboard.service';
+import { SurveysModule } from '../surveys';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule, SurveysModule],
   controllers: [DashboardController, PanelistDashboardController],
   providers: [DashboardService, PanelistDashboardService],
   exports: [DashboardService, PanelistDashboardService],

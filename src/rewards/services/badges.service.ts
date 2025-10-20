@@ -1,181 +1,44 @@
-// ===== 6. src/rewards/services/badges.service.ts =====
+// ===== 6. src/rewards/services/badges.service.ts - AVEC CRUD =====
 import { Injectable, Logger, NotFoundException, BadRequestException } from '@nestjs/common';
-
 import { BadgeRarity, BadgeCategory } from '../enums/reward.enums';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+
+// DTOs
+export interface CreateBadgeDto {
+  name: string;
+  description: string;
+  icon: string;
+  image_url?: string;
+  color: string;
+  xp_required: number;
+  criteria?: any;
+  rarity: BadgeRarity;
+  is_active: boolean;
+  sort_order?: number;
+}
+
+export interface UpdateBadgeDto {
+  name?: string;
+  description?: string;
+  icon?: string;
+  image_url?: string;
+  color?: string;
+  xp_required?: number;
+  criteria?: any;
+  rarity?: BadgeRarity;
+  is_active?: boolean;
+  sort_order?: number;
+}
 
 @Injectable()
 export class BadgesService {
   private readonly logger = new Logger(BadgesService.name);
 
-  constructor(
-    private readonly prisma: PrismaService,
-    // private readonly auditService: AuditService,
-  ) {}
+  constructor(private readonly prisma: PrismaService) {}
 
   /**
-   * 🏆 Vérification et déblocage automatique des badges
-   * Appelé après chaque gain d'XP ou level up
-   */
-  async checkAndUnlockBadges(userId: number): Promise<{
-    newBadges: Array<{
-      id: number;
-      name: string;
-      description: string;
-      icon: string;
-      rarity: string;
-      xpRequired: number;
-      earnedAt: Date;
-    }>; // ✅ CORRECTION : Type explicite au lieu de any[]
-    totalBadges: number;
-  }> {
-    try {
-      // 1. Récupérer l'utilisateur avec ses stats
-      const user = await this.prisma.user.findUnique({
-        where: { id: userId },
-        select: {
-          id: true,
-          xp: true,
-          level: true,
-          created_at: true,
-          user_badges: {
-            select: { badge_id: true }
-          },
-          user_surveys: {
-            where: { status: 'completed' },
-            select: { id: true }
-          },
-          xpTransactions: {
-            select: { action_type: true }
-          }
-        }
-      });
-
-      if (!user) {
-        throw new NotFoundException('Utilisateur non trouvé');
-      }
-
-      // 2. IDs des badges déjà obtenus
-      const earnedBadgeIds = user.user_badges.map(ub => ub.badge_id);
-
-      // 3. Récupérer tous les badges disponibles non encore obtenus
-      const availableBadges = await this.prisma.badge.findMany({
-        where: {
-          is_active: true,
-          id: { notIn: earnedBadgeIds }
-        },
-        orderBy: { xp_required: 'asc' }
-      });
-
-      // 4. Calculer les stats utilisateur pour les conditions
-      const userStats = this.calculateUserStats(user);
-
-      // 5. Vérifier chaque badge
-      const newBadges: Array<{
-        id: number;
-        name: string;
-        description: string;
-        icon: string;
-        rarity: string;
-        xpRequired: number;
-        earnedAt: Date;
-      }> = []; // ✅ CORRECTION : Initialisation avec type explicite
-
-      for (const badge of availableBadges) {
-        if (await this.checkBadgeConditions(badge, user, userStats)) {
-          const unlockedBadge = await this.unlockBadge(userId, badge.id);
-          newBadges.push(unlockedBadge);
-        }
-      }
-
-      this.logger.debug(`Badge check for user ${userId}: ${newBadges.length} new badges unlocked`);
-
-      return {
-        newBadges,
-        totalBadges: earnedBadgeIds.length + newBadges.length
-      };
-    } catch (error) {
-      this.logger.error(`Error checking badges for user ${userId}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * 🔓 Débloquer un badge spécifique
-   */
-  async unlockBadge(userId: number, badgeId: number): Promise<{
-    id: number;
-    name: string;
-    description: string;
-    icon: string;
-    rarity: string;
-    xpRequired: number;
-    earnedAt: Date;
-  }> {
-    try {
-      return await this.prisma.$transaction(async (tx) => {
-        // 1. Vérifier que le badge existe et n'est pas déjà obtenu
-        const existingUserBadge = await tx.userBadge.findUnique({
-          where: {
-            user_id_badge_id: { user_id: userId, badge_id: badgeId }
-          }
-        });
-
-        if (existingUserBadge) {
-          throw new BadRequestException('Badge déjà obtenu');
-        }
-
-        const badge = await tx.badge.findUnique({
-          where: { id: badgeId, is_active: true }
-        });
-
-        if (!badge) {
-          throw new NotFoundException('Badge non trouvé ou inactif');
-        }
-
-        // 2. Créer l'association user_badge
-        const userBadge = await tx.userBadge.create({
-          data: {
-            user_id: userId,
-            badge_id: badgeId,
-            progress: { earned: true }
-          }
-        });
-
-        // 3. Log d'audit
-        // await this.auditService.log(
-        //   userId,
-        //   'badge_unlocked',
-        //   'user_badge',
-        //   userBadge.id,
-        //   {
-        //     badgeId,
-        //     badgeName: badge.name,
-        //     badgeRarity: badge.rarity,
-        //     xpRequired: badge.xp_required
-        //   }
-        // );
-
-        this.logger.log(`Badge unlocked: ${badge.name} for user ${userId}`);
-
-        return {
-          id: badge.id,
-          name: badge.name,
-          description: badge.description || '',
-          icon: badge.icon || '',
-          rarity: badge.rarity,
-          xpRequired: badge.xp_required,
-          earnedAt: userBadge.earned_at
-        };
-      });
-    } catch (error) {
-      this.logger.error(`Error unlocking badge ${badgeId} for user ${userId}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * 📊 Profil badges utilisateur
+   * 🏆 Récupérer tous les badges d'un utilisateur
    */
   async getUserBadges(userId: number): Promise<{
     earned: any[];
@@ -188,63 +51,40 @@ export class BadgesService {
     };
   }> {
     try {
-      const [earnedBadges, allBadges] = await Promise.all([
-        // Badges obtenus
-        this.prisma.userBadge.findMany({
-          where: { user_id: userId },
-          include: { badge: true },
-          orderBy: { earned_at: 'desc' }
-        }),
-
-        // Tous les badges disponibles
-        this.prisma.badge.findMany({
-          where: { is_active: true },
-          orderBy: { xp_required: 'asc' }
-        })
-      ]);
-
-      const earnedBadgeIds = new Set(earnedBadges.map(ub => ub.badge_id));
-      const availableBadges = allBadges.filter(badge => !earnedBadgeIds.has(badge.id));
-
-      // Récupérer l'utilisateur pour calculer la progression
-      const user = await this.prisma.user.findUnique({
-        where: { id: userId },
-        select: {
-          xp: true,
-          level: true,
-          created_at: true,
-          user_surveys: {
-            where: { status: 'completed' },
-            select: { id: true }
-          }
+      // 1. Badges obtenus
+      const earnedBadges = await this.prisma.userBadge.findMany({
+        where: {
+          user_id: userId,
+          is_visible: true
+        },
+        include: {
+          badge: true
+        },
+        orderBy: {
+          earned_at: 'desc'
         }
       });
 
-      const userStats = user ? this.calculateUserStats(user) : null;
+      // 2. Tous les badges disponibles
+      const allBadges = await this.prisma.badge.findMany({
+        where: { is_active: true },
+        orderBy: { sort_order: 'asc' }
+      });
 
-      // Calculer la progression pour les badges disponibles
-      const availableWithProgress = await Promise.all(
-        availableBadges.map(async (badge) => {
-          const progress = userStats ? await this.calculateBadgeProgress(badge, user, userStats) : 0;
-          return {
-            id: badge.id,
-            name: badge.name,
-            description: badge.description,
-            icon: badge.icon,
-            rarity: badge.rarity,
-            xpRequired: badge.xp_required,
-            progress: Math.min(progress, 100),
-            conditions: badge.conditions
-          };
-        })
-      );
+      // 3. Badges non obtenus
+      const earnedBadgeIds = earnedBadges.map(ub => ub.badge_id);
+      const availableBadges = allBadges.filter(b => !earnedBadgeIds.includes(b.id));
 
-      // Statistiques par rareté
-      const rarityBreakdown: Record<string, number> = {};
+      // 4. Stats
+      const rareityBreakdown: Record<string, number> = {};
       earnedBadges.forEach(ub => {
         const rarity = ub.badge.rarity;
-        rarityBreakdown[rarity] = (rarityBreakdown[rarity] || 0) + 1;
+        rareityBreakdown[rarity] = (rareityBreakdown[rarity] || 0) + 1;
       });
+
+      const totalEarned = earnedBadges.length;
+      const totalAvailable = allBadges.length;
+      const completionRate = totalAvailable > 0 ? Math.round((totalEarned / totalAvailable) * 100) : 0;
 
       return {
         earned: earnedBadges.map(ub => ({
@@ -252,16 +92,29 @@ export class BadgesService {
           name: ub.badge.name,
           description: ub.badge.description,
           icon: ub.badge.icon,
+          image_url: ub.badge.image_url,
+          color: ub.badge.color,
           rarity: ub.badge.rarity,
           xpRequired: ub.badge.xp_required,
-          earnedAt: ub.earned_at
+          earnedAt: ub.earned_at,
+          progress: 100
         })),
-        available: availableWithProgress,
+        available: availableBadges.map(b => ({
+          id: b.id,
+          name: b.name,
+          description: b.description,
+          icon: b.icon,
+          image_url: b.image_url,
+          color: b.color,
+          rarity: b.rarity,
+          xpRequired: b.xp_required,
+          progress: 0
+        })),
         stats: {
-          totalEarned: earnedBadges.length,
-          totalAvailable: allBadges.length,
-          completionRate: allBadges.length > 0 ? Math.round((earnedBadges.length / allBadges.length) * 100) : 0,
-          rareityBreakdown: rarityBreakdown
+          totalEarned,
+          totalAvailable,
+          completionRate,
+          rareityBreakdown
         }
       };
     } catch (error) {
@@ -271,7 +124,7 @@ export class BadgesService {
   }
 
   /**
-   * 🏆 Liste de tous les badges (admin)
+   * 📋 Récupérer tous les badges (Admin)
    */
   async getAllBadges(includeInactive = false): Promise<any[]> {
     try {
@@ -282,25 +135,12 @@ export class BadgesService {
             select: { id: true }
           }
         },
-        orderBy: [
-          { rarity: 'asc' },
-          { xp_required: 'asc' }
-        ]
+        orderBy: { sort_order: 'asc' }
       });
 
       return badges.map(badge => ({
-        id: badge.id,
-        name: badge.name,
-        description: badge.description,
-        icon: badge.icon,
-        color: badge.color,
-        rarity: badge.rarity,
-        xpRequired: badge.xp_required,
-        conditions: badge.conditions,
-        isActive: badge.is_active,
-        sortOrder: badge.sort_order,
-        earnedCount: badge.user_badges.length,
-        createdAt: badge.created_at
+        ...badge,
+        earnedCount: badge.user_badges.length
       }));
     } catch (error) {
       this.logger.error('Error getting all badges:', error);
@@ -309,225 +149,372 @@ export class BadgesService {
   }
 
   /**
-   * 🔍 Vérification des conditions de badge
+   * 🔍 NOUVEAU - Récupérer un badge par ID
    */
-  private async checkBadgeConditions(badge: any, user: any, userStats: any): Promise<boolean> {
+  async getBadgeById(badgeId: number): Promise<any> {
     try {
-      // 1. Vérification XP requis (condition de base)
-      if (user.xp < badge.xp_required) {
-        return false;
-      }
-
-      // 2. Vérification conditions avancées (JSON)
-      if (!badge.conditions || Object.keys(badge.conditions).length === 0) {
-        return true; // Seulement XP requis
-      }
-
-      const conditions = typeof badge.conditions === 'string'
-        ? JSON.parse(badge.conditions)
-        : badge.conditions;
-
-      // 3. Vérifier chaque condition
-      for (const [key, value] of Object.entries(conditions)) {
-        if (!this.checkSingleCondition(key, value, userStats)) {
-          return false;
+      const badge = await this.prisma.badge.findUnique({
+        where: { id: badgeId },
+        include: {
+          user_badges: {
+            select: { id: true }
+          }
         }
+      });
+
+      if (!badge) {
+        throw new NotFoundException(`Badge ${badgeId} non trouvé`);
       }
 
-      return true;
+      return {
+        ...badge,
+        earnedCount: badge.user_badges.length
+      };
     } catch (error) {
-      this.logger.error(`Error checking conditions for badge ${badge.id}:`, error);
-      return false;
+      this.logger.error(`Error getting badge ${badgeId}:`, error);
+      throw error;
     }
   }
 
   /**
-   * ✅ Vérification d'une condition individuelle
+   * ➕ NOUVEAU - Créer un badge
    */
-  private checkSingleCondition(conditionKey: string, expectedValue: any, userStats: any): boolean {
-    switch (conditionKey) {
-      case 'min_level':
-        return userStats.level >= expectedValue;
-
-      case 'min_surveys_completed':
-        return userStats.surveysCompleted >= expectedValue;
-
-      case 'min_days_active':
-        return userStats.daysActive >= expectedValue;
-
-      case 'min_comments':
-        return userStats.commentsCount >= expectedValue;
-
-      case 'min_likes_given':
-        return userStats.likesGiven >= expectedValue;
-
-      case 'min_referrals':
-        return userStats.referralsCount >= expectedValue;
-
-      case 'streak_days':
-        return userStats.loginStreak >= expectedValue;
-
-      default:
-        this.logger.warn(`Unknown badge condition: ${conditionKey}`);
-        return false;
-    }
-  }
-
-  /**
-   * 📊 Calcul des statistiques utilisateur
-   */
-  private calculateUserStats(user: any): any {
-    const now = new Date();
-    const createdAt = new Date(user.created_at);
-    const daysActive = Math.floor((now.getTime() - createdAt.getTime()) / (1000 * 60 * 60 * 24));
-
-    // Compter les actions par type
-    const actionCounts: Record<string, number> = {};
-    user.xpTransactions?.forEach((tx: any) => {
-      actionCounts[tx.action_type] = (actionCounts[tx.action_type] || 0) + 1;
-    });
-
-    return {
-      level: user.level,
-      xp: user.xp,
-      daysActive,
-      surveysCompleted: user.user_surveys?.length || 0,
-      commentsCount: actionCounts['comment'] || 0,
-      likesGiven: actionCounts['like'] || 0,
-      referralsCount: actionCounts['referral'] || 0,
-      loginStreak: actionCounts['daily_login'] || 0, // Approximation
-      totalActions: Object.values(actionCounts).reduce((sum: number, count: number) => sum + count, 0)
-    };
-  }
-
-  /**
-   * 📈 Calcul de la progression vers un badge
-   */
-  private async calculateBadgeProgress(badge: any, user: any, userStats: any): Promise<number> {
+  async createBadge(dto: CreateBadgeDto): Promise<any> {
     try {
-      // 1. Progression XP (condition de base)
-      const xpProgress = Math.min((user.xp / badge.xp_required) * 100, 100);
-
-      // 2. Si pas de conditions avancées, retourner progression XP
-      if (!badge.conditions || Object.keys(badge.conditions).length === 0) {
-        return xpProgress;
+      // Validation
+      if (!dto.name || dto.name.trim().length === 0) {
+        throw new BadRequestException('Le nom du badge est requis');
       }
 
-      const conditions = typeof badge.conditions === 'string'
-        ? JSON.parse(badge.conditions)
-        : badge.conditions;
-
-      // 3. Calculer la progression pour chaque condition
-      const conditionProgresses: number[] = [xpProgress];
-
-      for (const [key, value] of Object.entries(conditions)) {
-        const progress = this.calculateConditionProgress(key, value as number, userStats);
-        conditionProgresses.push(progress);
+      if (dto.xp_required < 0) {
+        throw new BadRequestException('L\'XP requis doit être positif');
       }
 
-      // 4. Retourner la progression minimale (toutes conditions doivent être remplies)
-      return Math.min(...conditionProgresses);
+      // Créer le badge
+      const badge = await this.prisma.badge.create({
+        data: {
+          name: dto.name.trim(),
+          description: dto.description?.trim() || '',
+          icon: dto.icon || 'military_tech',
+          image_url: dto.image_url || null,
+          color: dto.color || '#f97316',
+          xp_required: dto.xp_required,
+          criteria: dto.criteria || {},
+          rarity: dto.rarity,
+          is_active: dto.is_active ?? true,
+          sort_order: dto.sort_order ?? 0
+        }
+      });
+
+      this.logger.log(`Badge created: ${badge.name} (ID: ${badge.id})`);
+
+      return badge;
     } catch (error) {
-      this.logger.error(`Error calculating progress for badge ${badge.id}:`, error);
-      return 0;
+      this.logger.error('Error creating badge:', error);
+      throw error;
     }
   }
 
   /**
-   * 📊 Calcul progression condition individuelle
+   * ✏️ NOUVEAU - Mettre à jour un badge
    */
-  private calculateConditionProgress(conditionKey: string, expectedValue: number, userStats: any): number {
-    let currentValue = 0;
+  async updateBadge(badgeId: number, dto: UpdateBadgeDto): Promise<any> {
+    try {
+      // Vérifier existence
+      const existing = await this.prisma.badge.findUnique({
+        where: { id: badgeId }
+      });
 
-    switch (conditionKey) {
-      case 'min_level':
-        currentValue = userStats.level;
-        break;
-      case 'min_surveys_completed':
-        currentValue = userStats.surveysCompleted;
-        break;
-      case 'min_days_active':
-        currentValue = userStats.daysActive;
-        break;
-      case 'min_comments':
-        currentValue = userStats.commentsCount;
-        break;
-      case 'min_likes_given':
-        currentValue = userStats.likesGiven;
-        break;
-      case 'min_referrals':
-        currentValue = userStats.referralsCount;
-        break;
-      case 'streak_days':
-        currentValue = userStats.loginStreak;
-        break;
-      default:
-        return 0;
+      if (!existing) {
+        throw new NotFoundException(`Badge ${badgeId} non trouvé`);
+      }
+
+      // Validation
+      if (dto.xp_required !== undefined && dto.xp_required < 0) {
+        throw new BadRequestException('L\'XP requis doit être positif');
+      }
+
+      // Construire les données à mettre à jour
+      const updateData: any = {};
+      if (dto.name !== undefined) updateData.name = dto.name.trim();
+      if (dto.description !== undefined) updateData.description = dto.description.trim();
+      if (dto.icon !== undefined) updateData.icon = dto.icon;
+      if (dto.image_url !== undefined) updateData.image_url = dto.image_url || null;
+      if (dto.color !== undefined) updateData.color = dto.color;
+      if (dto.xp_required !== undefined) updateData.xp_required = dto.xp_required;
+      if (dto.criteria !== undefined) updateData.criteria = dto.criteria;
+      if (dto.rarity !== undefined) updateData.rarity = dto.rarity;
+      if (dto.is_active !== undefined) updateData.is_active = dto.is_active;
+      if (dto.sort_order !== undefined) updateData.sort_order = dto.sort_order;
+
+      // Mettre à jour
+      const badge = await this.prisma.badge.update({
+        where: { id: badgeId },
+        data: {
+          ...updateData,
+          updated_at: new Date()
+        }
+      });
+
+      this.logger.log(`Badge updated: ${badge.name} (ID: ${badge.id})`);
+
+      return badge;
+    } catch (error) {
+      this.logger.error(`Error updating badge ${badgeId}:`, error);
+      throw error;
     }
-
-    return Math.min((currentValue / expectedValue) * 100, 100);
   }
 
   /**
-   * 📊 Statistiques badges système (admin)
+   * 🗑️ NOUVEAU - Supprimer un badge
    */
-  async getBadgeSystemStats(): Promise<{
-    totalBadges: number;
-    activeBadges: number;
-    totalEarned: number;
-    mostPopular: { name: string; earnedCount: number }[];
-    rareityDistribution: Record<string, number>;
-    recentUnlocks: any[];
+  async deleteBadge(badgeId: number): Promise<void> {
+    try {
+      // Vérifier existence
+      const badge = await this.prisma.badge.findUnique({
+        where: { id: badgeId },
+        include: {
+          user_badges: {
+            select: { id: true }
+          }
+        }
+      });
+
+      if (!badge) {
+        throw new NotFoundException(`Badge ${badgeId} non trouvé`);
+      }
+
+      // Vérifier si déjà attribué
+      if (badge.user_badges.length > 0) {
+        throw new BadRequestException(
+          `Impossible de supprimer le badge "${badge.name}" car il a déjà été attribué à ${badge.user_badges.length} utilisateur(s)`
+        );
+      }
+
+      // Supprimer
+      await this.prisma.badge.delete({
+        where: { id: badgeId }
+      });
+
+      this.logger.log(`Badge deleted: ${badge.name} (ID: ${badgeId})`);
+    } catch (error) {
+      this.logger.error(`Error deleting badge ${badgeId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * 🔄 NOUVEAU - Toggle statut actif/inactif
+   */
+  async toggleBadgeActive(badgeId: number, isActive: boolean): Promise<any> {
+    try {
+      const badge = await this.prisma.badge.update({
+        where: { id: badgeId },
+        data: {
+          is_active: isActive,
+          updated_at: new Date()
+        }
+      });
+
+      this.logger.log(`Badge ${badge.name} ${isActive ? 'activated' : 'deactivated'}`);
+
+      return badge;
+    } catch (error) {
+      this.logger.error(`Error toggling badge ${badgeId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * 🎁 Débloquer un badge pour un utilisateur
+   */
+  async unlockBadge(userId: number, badgeId: number): Promise<any> {
+    try {
+      // Vérifier si déjà débloqué
+      const existing = await this.prisma.userBadge.findFirst({
+        where: {
+          user_id: userId,
+          badge_id: badgeId
+        }
+      });
+
+      if (existing) {
+        throw new BadRequestException('Badge déjà débloqué pour cet utilisateur');
+      }
+
+      // Débloquer
+      const userBadge = await this.prisma.userBadge.create({
+        data: {
+          user_id: userId,
+          badge_id: badgeId,
+          earned_at: new Date(),
+          is_visible: true,
+          progress_data: Prisma.JsonNull
+        },
+        include: {
+          badge: true,
+          user: {
+            select: {
+              id: true,
+              firstname: true,
+              lastname: true,
+              level: true
+            }
+          }
+        }
+      });
+
+      this.logger.log(`Badge ${badgeId} unlocked for user ${userId}`);
+
+      return userBadge;
+    } catch (error) {
+      this.logger.error(`Error unlocking badge ${badgeId} for user ${userId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * ✅ Vérifier et débloquer badges automatiquement
+   */
+  async checkAndUnlockBadges(userId: number): Promise<{
+    newBadges: any[];
+    message: string;
   }> {
     try {
-      const [allBadges, recentUnlocks] = await Promise.all([
+      // Récupérer utilisateur avec son XP
+      const user = await this.prisma.user.findUnique({
+        where: { id: userId },
+        select: { xp: true }
+      });
+
+      if (!user) {
+        throw new NotFoundException('Utilisateur non trouvé');
+      }
+
+      // Récupérer badges déjà obtenus
+      const earnedBadges = await this.prisma.userBadge.findMany({
+        where: { user_id: userId },
+        select: { badge_id: true }
+      });
+
+      const earnedBadgeIds = earnedBadges.map(ub => ub.badge_id);
+
+      // Trouver badges éligibles
+      const eligibleBadges = await this.prisma.badge.findMany({
+        where: {
+          is_active: true,
+          xp_required: { lte: user.xp },
+          id: { notIn: earnedBadgeIds }
+        }
+      });
+
+      // Débloquer les badges éligibles
+      const newBadges = [];
+      for (const badge of eligibleBadges) {
+        const userBadge = await this.prisma.userBadge.create({
+          data: {
+            user_id: userId,
+            badge_id: badge.id,
+            earned_at: new Date(),
+            is_visible: true
+          },
+          include: { badge: true }
+        });
+
+        const newBadges: Array<{
+          id: number;
+          name: string;
+          description: string | null;
+          icon: string | null;
+          rarity: string;
+          xpRequired: number;
+          earnedAt: Date;
+        }> = [];
+      }
+
+      if (newBadges.length > 0) {
+        this.logger.log(`${newBadges.length} new badge(s) unlocked for user ${userId}`);
+      }
+
+      return {
+        newBadges,
+        message: newBadges.length > 0
+          ? `${newBadges.length} nouveau(x) badge(s) débloqué(s) !`
+          : 'Aucun nouveau badge débloqué'
+      };
+    } catch (error) {
+      this.logger.error(`Error checking badges for user ${userId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * 📊 Statistiques système badges
+   */
+  async getBadgeSystemStats(): Promise<any> {
+    try {
+      const [totalBadges, activeBadges, totalEarned, badgesWithCounts, recentUnlocks] = await Promise.all([
+        // Total badges
+        this.prisma.badge.count(),
+
+        // Badges actifs
+        this.prisma.badge.count({ where: { is_active: true } }),
+
+        // Total attributions
+        this.prisma.userBadge.count(),
+
+        // Badges avec compteurs
         this.prisma.badge.findMany({
           include: {
             user_badges: {
-              select: { id: true, earned_at: true }
+              select: { id: true }
             }
-          }
+          },
+          orderBy: { xp_required: 'asc' }
         }),
 
+        // Déblocages récents
         this.prisma.userBadge.findMany({
           take: 10,
           orderBy: { earned_at: 'desc' },
           include: {
-            badge: { select: { name: true, rarity: true }},
-            user: { select: { firstname: true, lastname: true }}
+            badge: {
+              select: { name: true, rarity: true }
+            },
+            user: {
+              select: { firstname: true, lastname: true }
+            }
           }
         })
       ]);
 
-      const activeBadges = allBadges.filter(b => b.is_active);
-      const totalEarned = allBadges.reduce((sum, badge) => sum + badge.user_badges.length, 0);
+      // Most popular badges
+      const mostPopular = badgesWithCounts
+        .sort((a, b) => b.user_badges.length - a.user_badges.length)
+        .slice(0, 5)
+        .map(b => ({
+          name: b.name,
+          earnedCount: b.user_badges.length
+        }));
 
-      // Badges les plus populaires
-      const mostPopular = allBadges
-        .map(badge => ({
-          name: badge.name,
-          earnedCount: badge.user_badges.length
-        }))
-        .sort((a, b) => b.earnedCount - a.earnedCount)
-        .slice(0, 5);
-
-      // Distribution par rareté
+      // Rarity distribution
       const rareityDistribution: Record<string, number> = {};
-      activeBadges.forEach(badge => {
-        rareityDistribution[badge.rarity] = (rareityDistribution[badge.rarity] || 0) + 1;
+      badgesWithCounts.forEach(badge => {
+        const rarity = badge.rarity;
+        rareityDistribution[rarity] = (rareityDistribution[rarity] || 0) + badge.user_badges.length;
       });
 
       return {
-        totalBadges: allBadges.length,
-        activeBadges: activeBadges.length,
+        totalBadges,
+        activeBadges,
         totalEarned,
         mostPopular,
         rareityDistribution,
-        recentUnlocks: recentUnlocks.map(unlock => ({
-          badgeName: unlock.badge.name,
-          badgeRarity: unlock.badge.rarity,
-          userName: `${unlock.user.firstname} ${unlock.user.lastname}`,
-          earnedAt: unlock.earned_at
+        recentUnlocks: recentUnlocks.map(ub => ({
+          badgeName: ub.badge.name,
+          badgeRarity: ub.badge.rarity,
+          userName: `${ub.user.firstname} ${ub.user.lastname}`,
+          earnedAt: ub.earned_at
         }))
       };
     } catch (error) {

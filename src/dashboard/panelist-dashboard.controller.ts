@@ -137,4 +137,35 @@ export class PanelistDashboardController {
     const userId = user.userId ?? user.sub ?? user.id;
     return this.dashboardService.getPublicInformation(userId);
   }
+
+
+
+  /**
+   * 📰 Dernières nouveautés
+   */
+  @Get('latest-updates')
+  @ApiOperation({
+    summary: 'Dernières nouveautés',
+    description: 'Récupère le dernier sondage et la dernière analyse publiés',
+  })
+  @ApiResponse({ status: 200, description: 'Dernières nouveautés récupérées' })
+  async getLatestUpdates(@CurrentUser() user: any) {
+    return this.dashboardService.getLatestUpdates(user.id || user.sub);
+  }
+
+
+  /**
+   * 🏆 Progress des badges de l'utilisateur
+   */
+  @Get('badges/progress')
+  @ApiOperation({
+    summary: 'Progress des badges',
+    description: 'Récupère le nombre de badges débloqués et les 3 derniers badges',
+  })
+  @ApiResponse({ status: 200, description: 'Progress des badges récupéré' })
+  async getBadgesProgress(@CurrentUser() user: any) {
+    return this.dashboardService.getUserBadgeProgress(user.id || user.sub);
+  }
+
+
 }

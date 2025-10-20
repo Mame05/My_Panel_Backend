@@ -955,7 +955,7 @@ export class DashboardService {
     const topRequestersWithInfo = await Promise.all(
       topRequesters.map(async (item) => {
         const user = await this.prisma.user.findUnique({
-          where: { id: item.user_id },
+          where: { id: item.user_id ?? undefined },
           select: {
             firstname: true,
             lastname: true,
@@ -1691,7 +1691,8 @@ export class DashboardService {
         entity_id: payment.id,
         message: `Payment request of ${payment.amount_requested / 100} FCFA exceeds threshold (avg + 2σ = ${threshold / 100} FCFA)`,
         value: payment.amount_requested / 100,
-        user_fraud_score: payment.user.fraud_score
+        user_fraud_score: payment.user?.fraud_score ?? 0
+
       });
     });
 
@@ -1709,7 +1710,7 @@ export class DashboardService {
 
     for (const item of repetitiveUsers) {
       const user = await this.prisma.user.findUnique({
-        where: { id: item.user_id },
+        where: {  id: item.user_id ?? undefined },
         select: { email: true }
       });
 
@@ -1717,7 +1718,7 @@ export class DashboardService {
         type: 'repetitive_payment_requests',
         severity: 'low',
         entity: 'user',
-        entity_id: item.user_id,
+        entity_id: item.user_id ?? 0,
         message: `User ${user?.email} has made ${item._count} payment requests in 30 days`,
         value: item._count
       });

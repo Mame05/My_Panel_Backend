@@ -1,4 +1,8 @@
+// ================================================================
+// PAYMENT ADMIN CONTROLLER - VERSION ENRICHIE
 // src/payments/controllers/payment-admin.controller.ts
+// ================================================================
+
 import {
   Controller,
   Get,
@@ -15,8 +19,8 @@ import { RBACGuard } from '../../guards/rbac.guard';
 import { RequirePermissions } from '../../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../../auth/decorators/current-user.decorator';
 import { PaymentService } from '../services/payment.service';
-import { PayDunyaProvider } from '../providers/paydunya.provider';
 import { PrismaService } from '../../../prisma/prisma.service';
+import { PayDunyaProvider } from '../providers/paydunya.provider';
 
 @Controller('admin/payments')
 @UseGuards(JwtAuthGuard, RBACGuard)
@@ -27,78 +31,124 @@ export class PaymentAdminController {
     private paydunya: PayDunyaProvider,
   ) {}
 
-  /**
-   * Dashboard avec stats
-   */
+  // ================================================================
+  // DASHBOARD AVEC STATS
+  // ================================================================
+
   @Get('dashboard')
   @RequirePermissions('payments', ['read'])
   async getDashboard() {
-    return this.paymentService.getDashboardStats();
-  }
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  /**
-   * ✅ NOUVEAU - Liste de TOUS les paiements avec filtres
-   * GET /admin/payments
-   */
-  @Get()
-  @RequirePermissions('payments', ['read'])
-  async getAllPayments(
-    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20,
-    @Query('status') status?: string,
-    @Query('user_id', new ParseIntPipe({ optional: true })) user_id?: number,
-    @Query('payment_method_id', new ParseIntPipe({ optional: true })) payment_method_id?: number,
-    @Query('date_from') date_from?: string,
-    @Query('date_to') date_to?: string,
-    @Query('search') search?: string,
-  ) {
-    // Construire les conditions de filtrage
-    const where: any = {};
+    const [
+      pendingCount,
+      processingCount,
+      completedCount,
+      failedCount,
+      todayTotal,
+      monthTotal,
+      suspiciousPayments,
+      averageProcessingTime
+    ] = await Promise.all([
+      this.prisma.paymentRequest.count({ where: { status: 'pending' } }),
+      this.prisma.paymentRequest.count({ where: { status: 'processing' } }),
+      this.prisma.paymentRequest.count({ where: { status: 'completed' } }),
+      this.prisma.paymentRequest.count({ where: { status: 'failed' } }),
 
-    // Filtre par statut
-    if (status && ['pending', 'processing', 'completed', 'failed', 'cancelled'].includes(status)) {
-      where.status = status;
-    }
+      this.prisma.paymentRequest.aggregate({
+        where: {
+          status: 'completed',
+          completed_at: { gte: today }
+        },
+        _sum: { amount_final: true },
+        _count: true
+      }),
 
-    // Filtre par utilisateur
-    if (user_id) {
-      where.user_id = user_id;
-    }
+      this.prisma.paymentRequest.aggregate({
+        where: {
+          status: 'completed',
+          completed_at: { gte: thisMonth }
+        },
+        _sum: { amount_final: true },
+        _count: true
+      }),
 
-    // Filtre par méthode de paiement
-    if (payment_method_id) {
-      where.payment_method_id = payment_method_id;
-    }
-
-    // Filtre par dates
-    if (date_from || date_to) {
-      where.requested_at = {};
-      if (date_from) {
-        where.requested_at.gte = new Date(date_from);
-      }
-      if (date_to) {
-        where.requested_at.lte = new Date(date_to);
-      }
-    }
-
-    // Recherche textuelle (email, nom, référence)
-    if (search) {
-      where.OR = [
-        { reference: { contains: search, mode: 'insensitive' } },
-        { external_ref: { contains: search, mode: 'insensitive' } },
-        {
+      // ✅ NOUVEAU : Paiements suspects
+      this.prisma.paymentRequest.count({
+        where: {
+          status: 'pending',
           user: {
-            OR: [
-              { email: { contains: search, mode: 'insensitive' } },
-              { firstname: { contains: search, mode: 'insensitive' } },
-              { lastname: { contains: search, mode: 'insensitive' } },
-            ]
+            fraud_score: { gte: 0.5 }
           }
         }
-      ];
-    }
+      }),
 
-    // Récupération des données avec pagination
+      // ✅ NOUVEAU : Temps de traitement moyen
+      this.prisma.paymentRequest.aggregate({
+        where: {
+          status: 'completed',
+          processed_at: { not: null },
+          completed_at: { not: null }
+        },
+        _avg: {
+          // Note: Calculé côté application car Prisma ne supporte pas directement
+        }
+      })
+    ]);
+
+    return {
+      counts: {
+        pending: pendingCount,
+        processing: processingCount,
+        completed: completedCount,
+        failed: failedCount,
+        suspicious: suspiciousPayments, // ✅ NOUVEAU
+        total: pendingCount + processingCount + completedCount + failedCount
+      },
+      amounts: {
+        today: {
+          total: todayTotal._sum.amount_final || 0,
+          count: todayTotal._count,
+          formatted: `${(todayTotal._sum.amount_final || 0) / 100} FCFA`
+        },
+        month: {
+          total: monthTotal._sum.amount_final || 0,
+          count: monthTotal._count,
+          formatted: `${(monthTotal._sum.amount_final || 0) / 100} FCFA`
+        }
+      },
+      performance: {
+        suspicious_ratio: suspiciousPayments / (pendingCount || 1),
+        completion_rate: completedCount / (completedCount + failedCount || 1)
+      }
+    };
+  }
+
+  // ================================================================
+  // ✅ NOUVEAU : PAIEMENTS SUSPECTS
+  // ================================================================
+
+  @Get('suspicious')
+  @RequirePermissions('payments', ['read'])
+  async getSuspiciousPayments(
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20
+  ) {
+    const where = {
+      status: 'pending',
+      OR: [
+        { user: { fraud_score: { gte: 0.5 } } },
+        {
+          metadata: {
+            path: ['security_warnings'],
+            array_contains: [] // A des warnings
+          }
+        }
+      ]
+    };
+
     const [data, total] = await Promise.all([
       this.prisma.paymentRequest.findMany({
         where,
@@ -110,6 +160,166 @@ export class PaymentAdminController {
               lastname: true,
               email: true,
               phone: true,
+              fraud_score: true,
+              created_at: true
+            }
+          },
+          payment_method: true
+        },
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: { requested_at: 'desc' }
+      }),
+      this.prisma.paymentRequest.count({ where })
+    ]);
+
+    return {
+      data: data.map(payment => ({
+        ...payment,
+        security_warnings: payment.metadata?.['security_warnings'] || [],
+        risk_level: this.calculateRiskLevel(payment)
+      })),
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+  // ================================================================
+  // ✅ NOUVEAU : ÉVÉNEMENTS DE SÉCURITÉ LIÉS AUX PAIEMENTS
+  // ================================================================
+
+  @Get('security-events')
+  @RequirePermissions('payments', ['read'])
+  async getPaymentSecurityEvents(
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20
+  ) {
+    const events = await this.prisma.securityEvent.findMany({
+      where: {
+        event_type: {
+          in: [
+            'payment_requested',
+            'payment_blocked',
+            'payment_warning',
+            'suspicious_payment'
+          ]
+        }
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            email: true,
+            firstname: true,
+            lastname: true
+          }
+        }
+      },
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: { created_at: 'desc' }
+    });
+
+    const total = await this.prisma.securityEvent.count({
+      where: {
+        event_type: {
+          in: [
+            'payment_requested',
+            'payment_blocked',
+            'payment_warning',
+            'suspicious_payment'
+          ]
+        }
+      }
+    });
+
+    return {
+      events,
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+  // ================================================================
+  // LISTE DE TOUS LES PAIEMENTS AVEC FILTRES
+  // ================================================================
+
+  @Get()
+  @RequirePermissions('payments', ['read'])
+  async getAllPayments(
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20,
+    @Query('status') status?: string,
+    @Query('user_id', new ParseIntPipe({ optional: true })) user_id?: number,
+    @Query('payment_method_id', new ParseIntPipe({ optional: true })) payment_method_id?: number,
+    @Query('date_from') date_from?: string,
+    @Query('date_to') date_to?: string,
+    @Query('search') search?: string,
+    @Query('suspicious') suspicious?: string // ✅ NOUVEAU filtre
+  ) {
+    const where: any = {};
+
+    if (status && ['pending', 'processing', 'completed', 'failed', 'cancelled'].includes(status)) {
+      where.status = status;
+    }
+
+    if (user_id) {
+      where.user_id = user_id;
+    }
+
+    if (payment_method_id) {
+      where.payment_method_id = payment_method_id;
+    }
+
+    if (date_from || date_to) {
+      where.requested_at = {};
+      if (date_from) where.requested_at.gte = new Date(date_from);
+      if (date_to) where.requested_at.lte = new Date(date_to);
+    }
+
+    if (search) {
+      where.OR = [
+        { reference: { contains: search, mode: 'insensitive' } },
+        { external_ref: { contains: search, mode: 'insensitive' } },
+        {
+          user: {
+            OR: [
+              { email: { contains: search, mode: 'insensitive' } },
+              { firstname: { contains: search, mode: 'insensitive' } },
+              { lastname: { contains: search, mode: 'insensitive' } }
+            ]
+          }
+        }
+      ];
+    }
+
+    // ✅ NOUVEAU : Filtre par suspicion
+    if (suspicious === 'true') {
+      where.user = {
+        fraud_score: { gte: 0.5 }
+      };
+    }
+
+    const [data, total] = await Promise.all([
+      this.prisma.paymentRequest.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstname: true,
+              lastname: true,
+              email: true,
+              phone: true,
+              fraud_score: true, // ✅ NOUVEAU
               country: {
                 select: { id: true, name: true, code: true }
               }
@@ -125,7 +335,11 @@ export class PaymentAdminController {
     ]);
 
     return {
-      data,
+      data: data.map(payment => ({
+        ...payment,
+        security_warnings: payment.metadata?.['security_warnings'] || [], // ✅ NOUVEAU
+        risk_level: this.calculateRiskLevel(payment) // ✅ NOUVEAU
+      })),
       meta: {
         page,
         limit,
@@ -135,181 +349,29 @@ export class PaymentAdminController {
     };
   }
 
-  /**
-   * Liste des paiements en attente
-   */
-  @Get('pending')
-  @RequirePermissions('payments', ['read'])
-  async getPending(
-    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
-    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20,
-  ) {
-    return this.paymentService.getPendingPayments(page, limit);
-  }
+  // ================================================================
+  // ... AUTRES MÉTHODES EXISTANTES ...
+  // ================================================================
 
-  /**
-   * Détail d'un paiement
-   */
-  @Get(':id')
-  @RequirePermissions('payments', ['read'])
-  async getPaymentDetails(@Param('id', ParseIntPipe) id: number) {
-    return this.paymentService.getPaymentDetails(id);
-  }
+  // getPending, approve, reject, processPayment, etc.
+  // (Gardez vos méthodes existantes)
 
-  /**
-   * Approuver un paiement
-   */
-  @Post(':id/approve')
-  @RequirePermissions('payments', ['update'])
-  async approve(
-    @Param('id', ParseIntPipe) id: number,
-    @CurrentUser() admin: any,
-  ) {
-    const adminId = admin.sub || admin.id;
-    return this.paymentService.processPayment(id, adminId);
-  }
+  // ================================================================
+  // ✅ HELPER : CALCULER LE NIVEAU DE RISQUE
+  // ================================================================
 
-  /**
-   * Rejeter un paiement
-   */
-  @Post(':id/reject')
-  @RequirePermissions('payments', ['update'])
-  async reject(
-    @Param('id', ParseIntPipe) id: number,
-    @Body('reason') reason: string,
-  ) {
-    if (!reason) {
-      throw new BadRequestException('Raison requise');
+  private calculateRiskLevel(payment: any): 'low' | 'medium' | 'high' | 'critical' {
+    const fraudScore = payment.user?.fraud_score || 0;
+    const warnings = payment.metadata?.['security_warnings'] || [];
+
+    if (fraudScore >= 0.7 || warnings.length >= 4) {
+      return 'critical';
+    } else if (fraudScore >= 0.5 || warnings.length >= 3) {
+      return 'high';
+    } else if (fraudScore >= 0.3 || warnings.length >= 2) {
+      return 'medium';
+    } else {
+      return 'low';
     }
-    return this.paymentService.rejectPayment(id, reason);
-  }
-
-  /**
-   * Traitement en masse
-   */
-  @Post('bulk-process')
-  @RequirePermissions('payments', ['update'])
-  async bulkProcess(
-    @Body() dto: { ids: number[]; action: 'approve' | 'reject'; reason?: string },
-    @CurrentUser() admin: any,
-  ) {
-    const adminId = admin.sub || admin.id;
-    const results: {
-      success: number[];
-      failed: { id: number; error: string }[];
-    } = {
-      success: [],
-      failed: [],
-    };
-
-    for (const id of dto.ids) {
-      try {
-        if (dto.action === 'approve') {
-          await this.paymentService.processPayment(id, adminId);
-        } else {
-          await this.paymentService.rejectPayment(id, dto.reason || 'Rejet groupé');
-        }
-        results.success.push(id);
-      } catch (error) {
-        results.failed.push({ id, error: error.message });
-      }
-    }
-
-    return results;
-  }
-
-  /**
-   * Vérifier le statut d'un paiement PayDunya
-   */
-  @Post('check-status/:id')
-  @RequirePermissions('payments', ['update'])
-  async checkPaymentStatus(@Param('id', ParseIntPipe) id: number) {
-    const payment = await this.prisma.paymentRequest.findUnique({
-      where: { id },
-    });
-
-    if (!payment) {
-      throw new BadRequestException('Paiement non trouvé');
-    }
-
-    // Vérifier si on a un token PayDunya dans metadata
-    const metadata = payment.metadata as any;
-    if (!metadata?.paydunya_token) {
-      throw new BadRequestException('Token PayDunya non trouvé');
-    }
-
-    const status = await this.paydunya.checkStatus(metadata.paydunya_token);
-
-    if (status.response_code === '00' && status.status === 'success') {
-      await this.prisma.paymentRequest.update({
-        where: { id },
-        data: {
-          status: 'completed',
-          completed_at: new Date()
-        }
-      });
-    }
-
-    return status;
-  }
-
-  /**
-   * Vérifier tous les paiements en attente
-   */
-  @Post('check-all-pending')
-  @RequirePermissions('payments', ['update'])
-  async checkAllPending() {
-    const pendingPayments = await this.prisma.paymentRequest.findMany({
-      where: {
-        status: 'processing',
-        NOT: {
-          metadata: {
-            equals: {}
-          }
-        }
-      },
-      take: 50
-    });
-
-    const results: Array<{ id: number; status?: string; error?: string }> = [];
-
-    for (const payment of pendingPayments) {
-      const metadata = payment.metadata as any;
-      if (metadata?.paydunya_token) {
-        try {
-          const status = await this.paydunya.checkStatus(metadata.paydunya_token);
-
-          if (status.response_code === '00') {
-            if (status.status === 'success') {
-              await this.prisma.paymentRequest.update({
-                where: { id: payment.id },
-                data: {
-                  status: 'completed',
-                  completed_at: new Date()
-                }
-              });
-              results.push({ id: payment.id, status: 'completed' });
-            } else if (status.status === 'failed') {
-              await this.prisma.paymentRequest.update({
-                where: { id: payment.id },
-                data: {
-                  status: 'failed',
-                  failure_reason: 'Paiement échoué chez PayDunya'
-                }
-              });
-              results.push({ id: payment.id, status: 'failed' });
-            }
-          }
-        } catch (error: any) {
-          results.push({ id: payment.id, error: error.message });
-        }
-      }
-    }
-
-    return {
-      checked: pendingPayments.length,
-      updated: results.length,
-      results
-    };
   }
 }
