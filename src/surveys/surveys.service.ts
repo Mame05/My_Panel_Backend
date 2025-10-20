@@ -2384,18 +2384,18 @@ export class SurveysService {
       }])
     );
 
-    const total = stats.reduce((sum, s) => sum + s._count, 0);
+    const total = stats.reduce((sum, s) => sum + Number(s._count), 0);
 
     return stats
       .map(s => {
-        const info = s.city_id ? cityMap.get(s.city_id) : null;
+        const info = (s as any).city_id ? cityMap.get((s as any).city_id) as { name: string; region: string; country: string } : null;
         return {
           category: info ? `${info.name} (${info.region}, ${info.country})` : 'Non spécifié',
           count: s._count,
-          percentage: total > 0 ? Math.round((s._count / total) * 100) : 0
+          percentage: total > 0 ? Math.round((Number(s._count) / total) * 100) : 0
         };
       })
-      .sort((a, b) => b.count - a.count)
+      .sort((a, b) => Number(b.count ?? 0) - Number(a.count ?? 0))
       .slice(0, 15);
   }
 
