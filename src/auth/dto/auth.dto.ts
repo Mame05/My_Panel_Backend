@@ -67,14 +67,18 @@ export class RegisterDto {
   @Transform(({ value }) => value?.toLowerCase()?.trim())
   email: string;
 
-  @ApiPropertyOptional({
-    description: 'Numéro de téléphone',
-    example: '+221776543210'
+  // ✅ MODIFIÉ : De ApiPropertyOptional → ApiProperty
+  // ✅ MODIFIÉ : Plus de @IsOptional
+  // ✅ MODIFIÉ : Plus de "?" après phone
+  @ApiProperty({  // ✅ Était ApiPropertyOptional
+    description: 'Numéro de téléphone avec indicatif international (OBLIGATOIRE)',
+    example: '+221776543210',
+    required: true  // ✅ AJOUTÉ
   })
-  @IsOptional()
+  @IsNotEmpty({ message: 'Le numéro de téléphone est requis' })  // ✅ AJOUTÉ
   @IsString()
-  @Matches(/^\+?[1-9]\d{7,14}$/, { message: 'Format de téléphone invalide' })
-  phone?: string;
+  @Matches(/^\+?[1-9]\d{7,14}$/, { message: 'Format de téléphone invalide (utilisez +221...)' })
+  phone: string;  // ✅ Plus de "?"
 
   @ApiProperty({
     description: 'Mot de passe',

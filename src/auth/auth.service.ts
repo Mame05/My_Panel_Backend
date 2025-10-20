@@ -2223,9 +2223,7 @@ export class AuthService {
     const hashedPassword = await this.passwordAdapter.hash(password);
 
     // Déterminer si vérification requise
-    const requiresVerification =
-      fraudCheck.recommendedAction === 'require_verification' ||
-      fraudCheck.fraudScore >= 0.35;
+    const requiresVerification = true;
 
     // ✅ ÉTAPE CRITIQUE : ENVOYER L'OTP AVANT DE CRÉER LE COMPTE
     if (requiresVerification && normalizedPhone) {
