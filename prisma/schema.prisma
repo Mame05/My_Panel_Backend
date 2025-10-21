@@ -1,6 +1,6 @@
-
 // prisma/schema.prisma
 // Schéma Prisma corrigé - Compatible avec migration V3
+
 generator client {
   provider      = "prisma-client-js"
   binaryTargets = ["native", "linux-musl"]
@@ -11,19 +11,22 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// ==============================================================================
+// COUNTRIES & LOCATIONS
+// ==============================================================================
+
 model Country {
-  id             Int             @id @default(autoincrement())
-  code           String?         @db.VarChar(20)
-  name           String          @db.VarChar(50)
-  short_name     String?         @db.VarChar(15)
-  is_active      Boolean         @default(true)
-  created_at     DateTime        @default(now())
-  updated_at     DateTime        @updatedAt
-  legacy_id      Int?            @unique
-  paymentMethods PaymentMethod[]
+  id         Int      @id @default(autoincrement())
+  code       String?  @db.VarChar(20)
+  name       String   @db.VarChar(50)
+  short_name String?  @db.VarChar(15)
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  legacy_id  Int?     @unique
+
   regions        Region[]
   users          User[]
-
   paymentMethods PaymentMethod[]
   participants   PaymentParticipant[] // ✅ AJOUTÉ
 
@@ -33,22 +36,23 @@ model Country {
 }
 
 model Region {
-  id         Int      @id @default(autoincrement())
-  code       String   @db.VarChar(20)
-  name       String   @db.VarChar(100)
+  id         Int     @id @default(autoincrement())
+  code       String  @db.VarChar(20)
+  name       String  @db.VarChar(100)
   country_id Int
   country    Country @relation(fields: [country_id], references: [id])
 
   is_capital Boolean @default(false)
   is_urban   Boolean @default(true)
   population Int?
+
   is_active  Boolean  @default(true)
   sort_order Int      @default(0)
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
-  cities     City[]
-  country    Country  @relation(fields: [country_id], references: [id])
-  users      User[]
+
+  cities City[]
+  users  User[]
 
   @@unique([country_id, code])
   @@index([country_id])
@@ -63,17 +67,19 @@ model City {
   name      String @db.VarChar(100)
   region_id Int
   region    Region @relation(fields: [region_id], references: [id])
+
   population  Int?
-  is_major    Boolean  @default(false)
+  is_major    Boolean @default(false)
   latitude    Float?
   longitude   Float?
-  postal_code String?  @db.VarChar(20)
-  is_active   Boolean  @default(true)
-  sort_order  Int      @default(0)
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
-  region      Region   @relation(fields: [region_id], references: [id])
-  users       User[]
+  postal_code String? @db.VarChar(20)
+
+  is_active  Boolean  @default(true)
+  sort_order Int      @default(0)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  users User[]
 
   @@unique([region_id, code])
   @@index([region_id])
@@ -82,11 +88,15 @@ model City {
   @@map("cities")
 }
 
+// ==============================================================================
+// TABLES RÉFÉRENTIELLES
+// ==============================================================================
+
 model Category {
   id          Int      @id @default(autoincrement())
   key         String   @unique @db.VarChar(100)
   name        String   @db.VarChar(100)
-  description String?
+  description String?  @db.Text
   icon        String?  @db.VarChar(50)
   color       String?  @db.VarChar(20)
   is_active   Boolean  @default(true)
@@ -94,7 +104,8 @@ model Category {
   legacy_id   Int?     @unique
   created_at  DateTime @default(now())
   updated_at  DateTime @updatedAt
-  surveys     Survey[]
+
+  surveys Survey[]
 
   @@index([key])
   @@index([is_active])
@@ -111,7 +122,8 @@ model Profession {
   sort_order Int      @default(0)
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
-  users      User[]
+
+  users User[]
 
   @@index([key])
   @@index([is_active])
@@ -128,13 +140,18 @@ model EducationLevel {
   sort_order Int      @default(0)
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
-  users      User[]
+
+  users User[]
 
   @@index([key])
   @@index([is_active])
   @@index([level])
   @@map("education_levels")
 }
+
+// ==============================================================================
+// USERS & AUTHENTICATION
+// ==============================================================================
 
 model User {
   id            Int     @id @default(autoincrement())
@@ -206,7 +223,7 @@ model User {
   security_events       SecurityEvent[]
   resolved_events       SecurityEvent[] @relation("SecurityEventResolver")
   last_password_change  DateTime?
-  failed_login_attempts Int                   @default(0)
+  failed_login_attempts Int             @default(0)
   account_locked_until  DateTime?
   two_factor_enabled    Boolean         @default(false)
   two_factor_secret     String?         @db.VarChar(255)
@@ -226,7 +243,6 @@ model User {
   action_logs      ActionLog[]
   otp_codes        OtpCode[]
 
-
   @@index([email])
   @@index([status])
   @@index([country_id])
@@ -242,35 +258,50 @@ model User {
   @@map("users")
 }
 
+// ==============================================================================
+// SURVEYS
+// ==============================================================================
+
 model Survey {
-  id                   Int              @id @default(autoincrement())
-  title                String           @db.VarChar(255)
-  description          String?
-  definition           Json
-  version              Int              @default(1)
-  target_criteria      Json             @default("{}")
-  max_participants     Int              @default(1000)
-  current_participants Int              @default(0)
-  xp_reward            Int              @default(10)
-  points_reward        Int              @default(50)
-  status               String           @default("draft") @db.VarChar(20)
-  published_at         DateTime?
-  expires_at           DateTime?
-  estimated_duration   Int?
-  category_id          Int?
-  tags                 String[]         @default([])
-  priority             Int              @default(0)
-  view_count           Int              @default(0)
-  completion_rate      Float            @default(0)
-  avg_duration         Int              @default(0)
-  created_by           Int
-  created_at           DateTime         @default(now())
-  updated_at           DateTime         @updatedAt
-  legacy_id            Int?             @unique
-  survey_analyses      SurveyAnalysis[]
-  category             Category?        @relation(fields: [category_id], references: [id])
-  creator              User             @relation(fields: [created_by], references: [id])
-  user_surveys         UserSurvey[]
+  id          Int     @id @default(autoincrement())
+  title       String  @db.VarChar(255)
+  description String? @db.Text
+
+  definition Json
+  version    Int  @default(1)
+
+  target_criteria      Json @default("{}")
+  max_participants     Int  @default(1000)
+  current_participants Int  @default(0)
+
+  xp_reward     Int @default(10)
+  points_reward Int @default(50)
+
+  status       String    @default("draft") @db.VarChar(20)
+  published_at DateTime?
+  expires_at   DateTime?
+
+  estimated_duration Int?
+
+  category_id Int?
+  category    Category? @relation(fields: [category_id], references: [id])
+
+  tags     String[] @default([])
+  priority Int      @default(0)
+
+  view_count      Int   @default(0)
+  completion_rate Float @default(0)
+  avg_duration    Int   @default(0)
+
+  created_by Int
+  creator    User @relation(fields: [created_by], references: [id])
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+  legacy_id  Int?     @unique
+
+  user_surveys    UserSurvey[]
+  survey_analyses SurveyAnalysis[]
 
   @@index([status])
   @@index([created_by])
@@ -282,28 +313,35 @@ model Survey {
 }
 
 model UserSurvey {
-  id                 Int       @id @default(autoincrement())
-  user_id            Int
-  survey_id          Int
-  status             String    @default("in_progress") @db.VarChar(20)
+  id        Int @id @default(autoincrement())
+  user_id   Int
+  survey_id Int
+
+  status             String @default("in_progress") @db.VarChar(20)
   response_data      Json?
-  completion_percent Float     @default(0)
-  session_data       Json      @default("{}")
-  ip_address         String?   @db.VarChar(45)
-  user_agent         String?
-  device_info        Json      @default("{}")
-  started_at         DateTime  @default(now())
-  completed_at       DateTime?
-  duration_seconds   Int?
-  is_valid           Boolean   @default(true)
-  quality_score      Float?    @db.Real
-  validation_notes   String?
-  xp_awarded         Int       @default(0)
-  points_awarded     Int       @default(0)
-  bonus_applied      Json      @default("{}")
-  legacy_id          Int?      @unique
-  survey             Survey    @relation(fields: [survey_id], references: [id], onDelete: Cascade)
-  user               User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  completion_percent Float  @default(0)
+
+  session_data Json    @default("{}")
+  ip_address   String? @db.VarChar(45)
+  user_agent   String? @db.Text
+  device_info  Json    @default("{}")
+
+  started_at       DateTime  @default(now())
+  completed_at     DateTime?
+  duration_seconds Int?
+
+  is_valid         Boolean @default(true)
+  quality_score    Float?  @db.Real
+  validation_notes String? @db.Text
+
+  xp_awarded     Int  @default(0)
+  points_awarded Int  @default(0)
+  bonus_applied  Json @default("{}")
+
+  legacy_id Int? @unique
+
+  user   User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  survey Survey @relation(fields: [survey_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, survey_id])
   @@index([user_id])
@@ -313,6 +351,10 @@ model UserSurvey {
   @@index([quality_score])
   @@map("user_surveys")
 }
+
+// ==============================================================================
+// GAMIFICATION
+// ==============================================================================
 
 model Badge {
   id          Int     @id @default(autoincrement())
@@ -332,6 +374,7 @@ model Badge {
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
+
   user_badges UserBadge[]
 
   @@index([rarity])
@@ -366,10 +409,11 @@ model XpTransaction {
   action_type String   @db.VarChar(50)
   source_type String   @db.VarChar(50)
   source_id   Int?
-  description String?
+  description String?  @db.Text
   metadata    Json     @default("{}")
   created_at  DateTime @default(now())
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([action_type])
@@ -377,24 +421,32 @@ model XpTransaction {
   @@map("xp_transactions")
 }
 
+// ==============================================================================
+// SOCIAL FEATURES
+// ==============================================================================
+
 model SurveyAnalysis {
-  id               Int       @id @default(autoincrement())
-  survey_id        Int
-  title            String    @db.VarChar(255)
-  content          String
-  ai_generated     Boolean   @default(true)
-  is_published     Boolean   @default(false)
-  legacy_id        Int?      @unique
-  view_count       Int       @default(0)
-  like_count       Int       @default(0)
-  comment_count    Int       @default(0)
-  share_count      Int       @default(0)
-  popularity_score Float     @default(0)
-  trending_score   Float     @default(0)
-  created_at       DateTime  @default(now())
-  updated_at       DateTime  @updatedAt
-  published_at     DateTime?
-  survey           Survey    @relation(fields: [survey_id], references: [id], onDelete: Cascade)
+  id           Int     @id @default(autoincrement())
+  survey_id    Int
+  title        String  @db.VarChar(255)
+  content      String  @db.Text
+  ai_generated Boolean @default(true)
+  is_published Boolean @default(false)
+  legacy_id    Int?    @unique
+
+  view_count    Int @default(0)
+  like_count    Int @default(0)
+  comment_count Int @default(0)
+  share_count   Int @default(0)
+
+  popularity_score Float @default(0)
+  trending_score   Float @default(0)
+
+  created_at   DateTime  @default(now())
+  updated_at   DateTime  @updatedAt
+  published_at DateTime?
+
+  survey Survey @relation(fields: [survey_id], references: [id], onDelete: Cascade)
 
   @@index([survey_id])
   @@index([is_published])
@@ -404,23 +456,29 @@ model SurveyAnalysis {
 }
 
 model Comment {
-  id          Int       @id @default(autoincrement())
-  user_id     Int
-  content     String
-  legacy_id   Int?      @unique
-  target_type String    @db.VarChar(50)
+  id        Int    @id @default(autoincrement())
+  user_id   Int
+  content   String @db.Text
+  legacy_id Int?   @unique
+
+  target_type String @db.VarChar(50)
   target_id   Int
-  parent_id   Int?
-  depth       Int       @default(0)
-  is_approved Boolean   @default(true)
-  is_flagged  Boolean   @default(false)
-  like_count  Int       @default(0)
-  reply_count Int       @default(0)
-  created_at  DateTime  @default(now())
-  updated_at  DateTime  @updatedAt
-  parent      Comment?  @relation("CommentReplies", fields: [parent_id], references: [id])
-  replies     Comment[] @relation("CommentReplies")
-  user        User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  parent_id Int?
+  depth     Int  @default(0)
+
+  is_approved Boolean @default(true)
+  is_flagged  Boolean @default(false)
+
+  like_count  Int @default(0)
+  reply_count Int @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user    User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  parent  Comment?  @relation("CommentReplies", fields: [parent_id], references: [id])
+  replies Comment[] @relation("CommentReplies")
 
   @@index([user_id])
   @@index([target_type, target_id])
@@ -430,12 +488,15 @@ model Comment {
 }
 
 model Like {
-  id          Int      @id @default(autoincrement())
-  user_id     Int
-  target_type String   @db.VarChar(50)
+  id      Int @id @default(autoincrement())
+  user_id Int
+
+  target_type String @db.VarChar(50)
   target_id   Int
-  created_at  DateTime @default(now())
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, target_type, target_id])
   @@index([target_type, target_id])
@@ -444,14 +505,18 @@ model Like {
 }
 
 model Share {
-  id          Int      @id @default(autoincrement())
-  user_id     Int
-  target_type String   @db.VarChar(50)
+  id      Int @id @default(autoincrement())
+  user_id Int
+
+  target_type String @db.VarChar(50)
   target_id   Int
-  platform    String?  @db.VarChar(50)
-  utm_source  String?  @db.VarChar(100)
-  created_at  DateTime @default(now())
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  platform   String? @db.VarChar(50)
+  utm_source String? @db.VarChar(100)
+
+  created_at DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([target_type, target_id])
@@ -460,16 +525,21 @@ model Share {
   @@map("shares")
 }
 
+// ==============================================================================
+// NOTIFICATIONS
+// ==============================================================================
+
 model NotificationTemplate {
-  id            Int            @id @default(autoincrement())
-  key           String         @unique @db.VarChar(100)
-  title_fr      String         @db.VarChar(255)
-  title_en      String         @db.VarChar(255)
-  message_fr    String
-  message_en    String
-  is_active     Boolean        @default(true)
-  created_at    DateTime       @default(now())
-  updated_at    DateTime       @updatedAt
+  id         Int      @id @default(autoincrement())
+  key        String   @unique @db.VarChar(100)
+  title_fr   String   @db.VarChar(255)
+  title_en   String   @db.VarChar(255)
+  message_fr String   @db.Text
+  message_en String   @db.Text
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
   notifications Notification[]
 
   @@index([key])
@@ -478,20 +548,25 @@ model NotificationTemplate {
 }
 
 model Notification {
-  id          Int                  @id @default(autoincrement())
+  id          Int @id @default(autoincrement())
   user_id     Int
   template_id Int
-  title       String               @db.VarChar(255)
-  message     String
-  data        Json                 @default("{}")
-  type        String               @db.VarChar(50)
-  channel     String               @db.VarChar(50)
-  is_read     Boolean              @default(false)
-  read_at     DateTime?
-  sent_at     DateTime?
-  created_at  DateTime             @default(now())
-  template    NotificationTemplate @relation(fields: [template_id], references: [id])
-  user        User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  title   String @db.VarChar(255)
+  message String @db.Text
+  data    Json   @default("{}")
+
+  type    String @db.VarChar(50)
+  channel String @db.VarChar(50)
+
+  is_read Boolean   @default(false)
+  read_at DateTime?
+  sent_at DateTime?
+
+  created_at DateTime @default(now())
+
+  user     User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  template NotificationTemplate @relation(fields: [template_id], references: [id])
 
   @@index([user_id])
   @@index([is_read])
@@ -499,6 +574,10 @@ model Notification {
   @@index([type])
   @@map("notifications")
 }
+
+// ==============================================================================
+// PAYMENTS
+// ==============================================================================
 
 model PaymentMethod {
   id         Int     @id @default(autoincrement())
@@ -517,7 +596,6 @@ model PaymentMethod {
   updated_at DateTime @updatedAt
 
   country          Country?             @relation(fields: [country_id], references: [id])
-
   payment_requests PaymentRequest[]
   participants     PaymentParticipant[] // ✅ AJOUTÉ
 
@@ -598,33 +676,44 @@ model PaymentRequest {
   @@map("payment_requests")
 }
 
+// ==============================================================================
+// SETTINGS & CONFIGURATION
+// ==============================================================================
+
 model AppSetting {
-  id          Int      @id @default(autoincrement())
-  key         String   @unique @db.VarChar(100)
-  value       String
-  type        String   @default("string") @db.VarChar(20)
-  description String?
-  is_public   Boolean  @default(false)
-  created_at  DateTime @default(now())
-  updated_at  DateTime @updatedAt
+  id          Int     @id @default(autoincrement())
+  key         String  @unique @db.VarChar(100)
+  value       String  @db.Text
+  type        String  @default("string") @db.VarChar(20)
+  description String? @db.Text
+  is_public   Boolean @default(false)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@index([key])
   @@index([is_public])
   @@map("app_settings")
 }
 
+// ==============================================================================
+// RBAC
+// ==============================================================================
+
 model Role {
-  id          Int              @id @default(autoincrement())
-  name        String           @db.VarChar(155)
-  description String?
-  key         String           @unique @db.VarChar(32)
-  is_active   Boolean          @default(true)
-  priority    Int              @default(0)
-  legacy_id   Int?             @unique
-  created_at  DateTime         @default(now())
-  updated_at  DateTime         @updatedAt
-  permissions RolePermission[]
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(155)
+  description String? @db.Text
+  key         String  @unique @db.VarChar(32)
+  is_active   Boolean @default(true)
+  priority    Int     @default(0)
+  legacy_id   Int?    @unique
+
   users       User[]
+  permissions RolePermission[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@index([key])
   @@index([is_active])
@@ -633,16 +722,18 @@ model Role {
 }
 
 model Permission {
-  id          Int              @id @default(autoincrement())
-  name        String           @db.VarChar(155)
-  key         String           @unique @db.VarChar(32)
-  resource    String           @db.VarChar(50)
-  description String?
-  is_active   Boolean          @default(true)
-  legacy_id   Int?             @unique
-  created_at  DateTime         @default(now())
-  updated_at  DateTime         @updatedAt
-  roles       RolePermission[]
+  id          Int     @id @default(autoincrement())
+  name        String  @db.VarChar(155)
+  key         String  @unique @db.VarChar(32)
+  resource    String  @db.VarChar(50)
+  description String? @db.Text
+  is_active   Boolean @default(true)
+  legacy_id   Int?    @unique
+
+  roles RolePermission[]
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@index([key])
   @@index([resource])
@@ -651,23 +742,27 @@ model Permission {
 }
 
 model RolePermission {
-  id            Int        @id @default(autoincrement())
+  id            Int @id @default(autoincrement())
   role_id       Int
   permission_id Int
-  can_create    Boolean    @default(false)
-  can_read      Boolean    @default(false)
-  can_update    Boolean    @default(false)
-  can_delete    Boolean    @default(false)
-  can_export    Boolean    @default(false)
-  can_approve   Boolean    @default(false)
-  can_publish   Boolean    @default(false)
-  constraints   Json       @default("{}")
-  is_active     Boolean    @default(true)
-  legacy_id     Int?       @unique
-  created_at    DateTime   @default(now())
-  updated_at    DateTime   @updatedAt
-  permission    Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
-  role          Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+
+  can_create  Boolean @default(false)
+  can_read    Boolean @default(false)
+  can_update  Boolean @default(false)
+  can_delete  Boolean @default(false)
+  can_export  Boolean @default(false)
+  can_approve Boolean @default(false)
+  can_publish Boolean @default(false)
+
+  constraints Json    @default("{}")
+  is_active   Boolean @default(true)
+  legacy_id   Int?    @unique
+
+  role       Role       @relation(fields: [role_id], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permission_id], references: [id], onDelete: Cascade)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@unique([role_id, permission_id])
   @@index([role_id])
@@ -684,9 +779,10 @@ model ActionLog {
   resource_id Int?
   details     Json     @default("{}")
   ip_address  String?  @db.VarChar(45)
-  user_agent  String?
+  user_agent  String?  @db.Text
   created_at  DateTime @default(now())
-  user        User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([action])
@@ -696,20 +792,23 @@ model ActionLog {
 }
 
 model DeviceFingerprint {
-  id                    Int                   @id @default(autoincrement())
-  fingerprint_hash      String                @unique @db.VarChar(255)
-  user_agent            String
-  screen_resolution     String?               @db.VarChar(50)
-  timezone              String?               @db.VarChar(100)
-  language              String?               @db.VarChar(20)
-  platform              String?               @db.VarChar(100)
-  canvas_hash           String?               @db.VarChar(255)
-  webgl_hash            String?               @db.VarChar(255)
-  first_seen            DateTime              @default(now())
-  last_seen             DateTime              @default(now())
-  usage_count           Int                   @default(1)
-  registration_attempts RegistrationAttempt[]
+  id               Int    @id @default(autoincrement())
+  fingerprint_hash String @unique @db.VarChar(255)
+
+  user_agent        String  @db.Text
+  screen_resolution String? @db.VarChar(50)
+  timezone          String? @db.VarChar(100)
+  language          String? @db.VarChar(20)
+  platform          String? @db.VarChar(100)
+  canvas_hash       String? @db.VarChar(255)
+  webgl_hash        String? @db.VarChar(255)
+
+  first_seen  DateTime @default(now())
+  last_seen   DateTime @default(now())
+  usage_count Int      @default(1)
+
   registrations         User[]
+  registration_attempts RegistrationAttempt[]
 
   @@index([fingerprint_hash])
   @@index([first_seen])
@@ -717,25 +816,32 @@ model DeviceFingerprint {
 }
 
 model RegistrationAttempt {
-  id                    Int                @id @default(autoincrement())
-  email                 String?            @db.VarChar(255)
-  phone                 String?            @db.VarChar(20)
-  firstname             String?            @db.VarChar(100)
-  lastname              String?            @db.VarChar(100)
-  ip_address            String             @db.VarChar(45)
-  user_agent            String
+  id Int @id @default(autoincrement())
+
+  email     String? @db.VarChar(255)
+  phone     String? @db.VarChar(20)
+  firstname String? @db.VarChar(100)
+  lastname  String? @db.VarChar(100)
+
+  ip_address            String @db.VarChar(45)
+  user_agent            String @db.Text
   device_fingerprint_id Int?
-  status                String             @db.VarChar(20)
-  user_id               Int?
-  block_reason          String?
-  is_suspicious         Boolean            @default(false)
-  fraud_score           Float              @default(0) @db.Real
-  fraud_indicators      Json               @default("[]")
-  referral_code         String?            @db.VarChar(20)
-  country_id            Int?
-  created_at            DateTime           @default(now())
-  device_fingerprint    DeviceFingerprint? @relation(fields: [device_fingerprint_id], references: [id])
-  created_user          User?              @relation(fields: [user_id], references: [id])
+
+  status       String  @db.VarChar(20)
+  user_id      Int?
+  block_reason String? @db.Text
+
+  is_suspicious    Boolean @default(false)
+  fraud_score      Float   @default(0) @db.Real
+  fraud_indicators Json    @default("[]")
+
+  referral_code String? @db.VarChar(20)
+  country_id    Int?
+
+  created_at DateTime @default(now())
+
+  device_fingerprint DeviceFingerprint? @relation(fields: [device_fingerprint_id], references: [id])
+  created_user       User?              @relation(fields: [user_id], references: [id])
 
   @@index([ip_address])
   @@index([email])
@@ -747,17 +853,20 @@ model RegistrationAttempt {
 }
 
 model FraudRule {
-  id            Int      @id @default(autoincrement())
-  name          String   @db.VarChar(100)
-  description   String
-  rule_type     String   @db.VarChar(50)
-  config        Json     @default("{}")
-  threshold     Float    @default(1.0)
-  penalty_score Float    @default(0.5)
-  is_active     Boolean  @default(true)
-  priority      Int      @default(0)
-  created_at    DateTime @default(now())
-  updated_at    DateTime @updatedAt
+  id          Int    @id @default(autoincrement())
+  name        String @db.VarChar(100)
+  description String @db.Text
+  rule_type   String @db.VarChar(50)
+
+  config        Json  @default("{}")
+  threshold     Float @default(1.0)
+  penalty_score Float @default(0.5)
+
+  is_active Boolean @default(true)
+  priority  Int     @default(0)
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
   @@index([rule_type])
   @@index([is_active])
@@ -765,26 +874,31 @@ model FraudRule {
 }
 
 model UserSession {
-  id             Int       @id @default(autoincrement())
-  user_id        Int
-  token_id       String    @unique @db.VarChar(255)
-  ip_address     String    @db.VarChar(45)
-  user_agent     String
-  device_type    String?   @db.VarChar(50)
-  browser        String?   @db.VarChar(100)
-  os             String?   @db.VarChar(100)
-  device_id      String?   @db.VarChar(255)
-  country        String?   @db.VarChar(50)
-  city           String?   @db.VarChar(100)
-  coordinates    Json?     @default("{}")
-  is_active      Boolean   @default(true)
-  login_at       DateTime  @default(now())
-  last_activity  DateTime  @default(now())
-  logout_at      DateTime?
-  is_suspicious  Boolean   @default(false)
-  risk_score     Float     @default(0) @db.Real
-  security_notes String?
-  user           User      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  id       Int    @id @default(autoincrement())
+  user_id  Int
+  token_id String @unique @db.VarChar(255)
+
+  ip_address  String  @db.VarChar(45)
+  user_agent  String  @db.Text
+  device_type String? @db.VarChar(50)
+  browser     String? @db.VarChar(100)
+  os          String? @db.VarChar(100)
+  device_id   String? @db.VarChar(255)
+
+  country     String? @db.VarChar(50)
+  city        String? @db.VarChar(100)
+  coordinates Json?   @default("{}")
+
+  is_active     Boolean   @default(true)
+  login_at      DateTime  @default(now())
+  last_activity DateTime  @default(now())
+  logout_at     DateTime?
+
+  is_suspicious  Boolean @default(false)
+  risk_score     Float   @default(0) @db.Real
+  security_notes String? @db.Text
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
   @@index([token_id])
@@ -796,21 +910,26 @@ model UserSession {
 }
 
 model SecurityEvent {
-  id           Int       @id @default(autoincrement())
-  user_id      Int?
-  event_type   String    @db.VarChar(50)
-  severity     String    @db.VarChar(20)
-  ip_address   String    @db.VarChar(45)
-  user_agent   String?
-  request_data Json      @default("{}")
-  description  String
-  metadata     Json      @default("{}")
-  is_resolved  Boolean   @default(false)
-  resolved_by  Int?
-  resolved_at  DateTime?
-  created_at   DateTime  @default(now())
-  resolver     User?     @relation("SecurityEventResolver", fields: [resolved_by], references: [id])
-  user         User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  id         Int    @id @default(autoincrement())
+  user_id    Int?
+  event_type String @db.VarChar(50)
+  severity   String @db.VarChar(20)
+
+  ip_address   String  @db.VarChar(45)
+  user_agent   String? @db.Text
+  request_data Json    @default("{}")
+
+  description String @db.Text
+  metadata    Json   @default("{}")
+
+  is_resolved Boolean   @default(false)
+  resolved_by Int?
+  resolved_at DateTime?
+
+  created_at DateTime @default(now())
+
+  user     User? @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  resolver User? @relation("SecurityEventResolver", fields: [resolved_by], references: [id])
 
   @@index([user_id])
   @@index([event_type])
@@ -850,14 +969,16 @@ model OtpCode {
   user    User? @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   expires_at   DateTime
-  attempts     Int       @default(0)
-  max_attempts Int       @default(5)
-  is_used      Boolean   @default(false)
-  verified_at  DateTime?
-  ip_address   String?   @db.VarChar(45)
-  user_agent   String?
-  created_at   DateTime  @default(now())
-  user         User?     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  attempts     Int      @default(0)
+  max_attempts Int      @default(5)
+
+  is_used     Boolean   @default(false)
+  verified_at DateTime?
+
+  ip_address String? @db.VarChar(45)
+  user_agent String? @db.Text
+
+  created_at DateTime @default(now())
 
   @@index([phone])
   @@index([type])
