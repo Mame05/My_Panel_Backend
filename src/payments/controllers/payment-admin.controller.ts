@@ -50,7 +50,7 @@ export class PaymentAdminController {
       todayTotal,
       monthTotal,
       suspiciousPayments,
-      averageProcessingTime
+      avgProcessingTime  // ✅ SQL brut
     ] = await Promise.all([
       this.prisma.paymentRequest.count({ where: { status: 'pending' } }),
       this.prisma.paymentRequest.count({ where: { status: 'processing' } }),
@@ -75,7 +75,6 @@ export class PaymentAdminController {
         _count: true
       }),
 
-      // ✅ NOUVEAU : Paiements suspects
       this.prisma.paymentRequest.count({
         where: {
           status: 'pending',
@@ -85,17 +84,17 @@ export class PaymentAdminController {
         }
       }),
 
-      // ✅ NOUVEAU : Temps de traitement moyen
-      this.prisma.paymentRequest.aggregate({
-        where: {
-          status: 'completed',
-          processed_at: { not: null },
-          completed_at: { not: null }
-        },
-        _avg: {
-          // Note: Calculé côté application car Prisma ne supporte pas directement
-        }
-      })
+      // ✅ SQL brut pour calculer la moyenne
+      this.prisma.$queryRaw<any[]>`
+      SELECT 
+        AVG(EXTRACT(EPOCH FROM (completed_at - requested_at)) / 3600)::numeric as avg_hours,
+        COUNT(*)::integer as total_count
+      FROM payment_requests
+      WHERE status = 'completed'
+        AND processed_at IS NOT NULL
+        AND completed_at IS NOT NULL
+        AND requested_at IS NOT NULL
+    `.then(result => result[0] || { avg_hours: 0, total_count: 0 })
     ]);
 
     return {
@@ -104,24 +103,26 @@ export class PaymentAdminController {
         processing: processingCount,
         completed: completedCount,
         failed: failedCount,
-        suspicious: suspiciousPayments, // ✅ NOUVEAU
+        suspicious: suspiciousPayments,
         total: pendingCount + processingCount + completedCount + failedCount
       },
       amounts: {
         today: {
           total: todayTotal._sum.amount_final || 0,
           count: todayTotal._count,
-          formatted: `${(todayTotal._sum.amount_final || 0) / 100} FCFA`
+          formatted: `${((todayTotal._sum.amount_final || 0) / 100).toLocaleString('fr-FR')} FCFA`
         },
         month: {
           total: monthTotal._sum.amount_final || 0,
           count: monthTotal._count,
-          formatted: `${(monthTotal._sum.amount_final || 0) / 100} FCFA`
+          formatted: `${((monthTotal._sum.amount_final || 0) / 100).toLocaleString('fr-FR')} FCFA`
         }
       },
       performance: {
-        suspicious_ratio: suspiciousPayments / (pendingCount || 1),
-        completion_rate: completedCount / (completedCount + failedCount || 1)
+        suspicious_ratio: (suspiciousPayments / (pendingCount || 1)) * 100,
+        completion_rate: (completedCount / ((completedCount + failedCount) || 1)) * 100,
+        average_processing_hours: parseFloat(avgProcessingTime.avg_hours) || 0,  // ✅ NOUVEAU
+        processed_payments: avgProcessingTime.total_count  // ✅ NOUVEAU
       }
     };
   }
