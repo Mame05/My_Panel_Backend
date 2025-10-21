@@ -127,6 +127,74 @@ export class PaymentAdminController {
     };
   }
 
+
+  // ================================================================
+// LISTE DES PAIEMENTS EN ATTENTE
+// ================================================================
+
+  @Get('pending')
+  @RequirePermissions('payments', ['read'])
+  async getPending(
+    @Query('page', new ParseIntPipe({ optional: true })) page: number = 1,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit: number = 20
+  ) {
+    const where = {
+      status: 'pending'
+    };
+
+    const [data, total] = await Promise.all([
+      this.prisma.paymentRequest.findMany({
+        where,
+        include: {
+          user: {
+            select: {
+              id: true,
+              firstname: true,
+              lastname: true,
+              email: true,
+              phone: true,
+              fraud_score: true,
+              country: {
+                select: {
+                  id: true,
+                  name: true,
+                  code: true
+                }
+              }
+            }
+          },
+          payment_method: {
+            select: {
+              id: true,
+              name: true,
+              type: true,
+              provider: true
+            }
+          }
+        },
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: { requested_at: 'desc' }
+      }),
+      this.prisma.paymentRequest.count({ where })
+    ]);
+
+    return {
+      data: data.map(payment => ({
+        ...payment,
+        security_warnings: payment.metadata?.['security_warnings'] || [],
+        risk_level: this.calculateRiskLevel(payment)
+      })),
+      meta: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit)
+      }
+    };
+  }
+
+
   // ================================================================
   // ✅ NOUVEAU : PAIEMENTS SUSPECTS
   // ================================================================
