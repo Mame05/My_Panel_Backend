@@ -29,9 +29,9 @@ import { RBACGuard } from '../guards/rbac.guard';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { DashboardService } from './dashboard.service';
-import { User } from '@prisma/client';
 import { CacheTTL } from '@nestjs/common/cache';
 import { Public } from '../auth/decorators/public.decorator';
+import { User } from '@prisma/client';
 
 // DTOs pour la documentation Swagger
 class PeriodQueryDto {
