@@ -26,6 +26,7 @@ async function bootstrap() {
   );
 
   // Global prefix
+  app.setGlobalPrefix('api');
 
   await app.listen(process.env.PORT ?? 3000);
 }
