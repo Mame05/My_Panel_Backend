@@ -83,8 +83,10 @@ export class OtpService {
     code: string,
     type: OtpType
   ): Promise<OtpResult> {
-    try {
-      const otpRecord = await this.prisma.otpCode.findFirst({
+    // 1) Transaction atomique pour OTP + activation
+    const { userIdActivated, wasAlreadyActive } = await this.prisma.$transaction(async (tx) => {
+      // Récupérer l'OTP valide le plus récent
+      const otp = await tx.otpCode.findFirst({
         where: {
           phone,
           type,
@@ -94,64 +96,159 @@ export class OtpService {
         orderBy: { created_at: 'desc' }
       });
 
-      if (!otpRecord) {
+      if (!otp) {
         throw new BadRequestException('Code invalide ou expiré');
       }
 
-      if (otpRecord.attempts >= this.MAX_ATTEMPTS) {
-        await this.prisma.otpCode.update({
-          where: { id: otpRecord.id },
+      // Vérifier la limite de tentatives
+      if (otp.attempts >= otp.max_attempts) {
+        await tx.otpCode.update({
+          where: { id: otp.id },
           data: { is_used: true }
         });
         throw new BadRequestException('Trop de tentatives. Demandez un nouveau code.');
       }
 
-      const hashedCode = this.hashOtp(code);
-      const isValid = hashedCode === otpRecord.code;
-
+      // Vérifier le code
+      const isValid = this.hashOtp(code) === otp.code;
       if (!isValid) {
-        await this.prisma.otpCode.update({
-          where: { id: otpRecord.id },
+        await tx.otpCode.update({
+          where: { id: otp.id },
           data: { attempts: { increment: 1 } }
         });
-
-        const attemptsRemaining = this.MAX_ATTEMPTS - (otpRecord.attempts + 1);
-
+        const left = Math.max(otp.max_attempts - (otp.attempts + 1), 0);
         throw new BadRequestException(
-          `Code incorrect. ${attemptsRemaining} tentative(s) restante(s)`
+          `Code incorrect. ${left} tentative(s) restante(s)`
         );
       }
 
-      await this.prisma.otpCode.update({
-        where: { id: otpRecord.id },
+      // Marquer l'OTP comme utilisé
+      await tx.otpCode.update({
+        where: { id: otp.id },
         data: {
           is_used: true,
           verified_at: new Date()
         }
       });
 
-      if (type === 'phone_verification' && otpRecord.user_id) {
-        await this.prisma.user.update({
-          where: { id: otpRecord.user_id },
-          data: {
+      // Invalider tous les autres OTP actifs pour ce phone/type
+      await tx.otpCode.updateMany({
+        where: {
+          phone,
+          type,
+          is_used: false,
+          id: { not: otp.id } // ✅ Éviter de re-update celui qu'on vient de marquer
+        },
+        data: { is_used: true }
+      });
+
+      let userIdActivated: number | null = null;
+      let wasAlreadyActive = false;
+
+      // Activer le compte si vérification téléphone
+      if (type === 'phone_verification' && otp.user_id) {
+        const user = await tx.user.findUnique({
+          where: { id: otp.user_id },
+          select: {
+            id: true,
+            status: true,
             phone_verified: true,
-            phone_verified_at: new Date()
+            is_verified_account: true
           }
         });
+
+        if (!user) {
+          throw new BadRequestException('Utilisateur introuvable');
+        }
+
+        // Vérifier si le compte est bloqué
+        const isBlocked = ['blocked', 'suspended'].includes(String(user.status));
+        if (isBlocked) {
+          this.logger.warn(`❌ Tentative activation compte bloqué: ${user.id}`);
+          throw new BadRequestException(
+            'Votre compte est bloqué. Veuillez contacter le support.'
+          );
+        }
+
+        // Vérifier si déjà activé (idempotence)
+        const alreadyActive =
+          user.phone_verified === true &&
+          user.is_verified_account === true &&
+          String(user.status) === 'active';
+
+        if (alreadyActive) {
+          this.logger.debug(`ℹ️ Utilisateur ${user.id} déjà activé (idempotent)`);
+          userIdActivated = user.id;
+          wasAlreadyActive = true;
+        } else {
+          // Activer le compte
+          await tx.user.update({
+            where: { id: user.id },
+            data: {
+              phone_verified: true,
+              phone_verified_at: new Date(),
+              status: 'active',
+              is_verified_account: true,
+              account_locked_until: null,
+              failed_login_attempts: 0
+            }
+          });
+          userIdActivated = user.id;
+          wasAlreadyActive = false;
+          this.logger.log(`✅ Compte activé: ${user.id}`);
+        }
       }
 
-      this.logger.log(`OTP vérifié avec succès pour ${phone} (${type})`);
+      return { userIdActivated, wasAlreadyActive };
+    });
 
-      return {
-        success: true,
-        message: 'Code vérifié avec succès'
-      };
+    // 2) Attribution des récompenses (hors transaction principale)
+    if (userIdActivated && !wasAlreadyActive) {
+      try {
+        await this.prisma.$transaction(async (tx) => {
+          // Créer la transaction XP
+          await tx.xpTransaction.create({
+            data: {
+              user_id: userIdActivated,
+              amount: 20,
+              action_type: 'phone_verification',
+              source_type: 'system',
+              description: 'Vérification du numéro de téléphone'
+            }
+          });
 
-    } catch (error) {
-      this.logger.error(`Erreur vérification OTP: ${error.message}`);
-      throw error;
+          // Mettre à jour l'XP et les points
+          await tx.user.update({
+            where: { id: userIdActivated },
+            data: {
+              xp: { increment: 20 },
+              available_points: { increment: 100 }
+            }
+          });
+        });
+
+        this.logger.log(`🎁 Récompenses attribuées à l'utilisateur ${userIdActivated}`);
+      } catch (error: any) {
+        this.logger.warn(`⚠️ Erreur attribution récompenses: ${error?.message || error}`);
+        // Ne bloque pas la vérification OTP
+      }
+    } else if (wasAlreadyActive) {
+      this.logger.debug(`⏭️ Pas de récompenses (compte déjà actif)`);
     }
+
+    // Message de retour dynamique
+    const message = wasAlreadyActive
+      ? 'Code vérifié avec succès.'
+      : 'Téléphone vérifié. Compte activé avec succès !';
+
+    this.logger.log(`✅ OTP vérifié pour ${phone} (${type})`);
+
+    return {
+      success: true,
+      message
+    };
   }
+
 
   async checkOtpValidity(
     phone: string,
