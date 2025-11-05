@@ -342,4 +342,107 @@ export class XpService {
       throw error;
     }
   }
+
+
+
+
+
+  /**
+   * 🔄 Recalculer le niveau d'un utilisateur
+   */
+  async recalculateUserLevel(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, xp: true, level: true }
+    });
+
+    if (!user) {
+      throw new BadRequestException(`Utilisateur ${userId} non trouvé`);
+    }
+
+    const oldLevel = user.level;
+    const newLevel = this.calculateLevel(user.xp);
+    const nextLevelXp = this.calculateNextLevelXp(newLevel);
+
+    if (newLevel !== oldLevel) {
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          level: newLevel,
+          next_level_xp: nextLevelXp,
+          updated_at: new Date()
+        }
+      });
+
+      this.logger.log(`✅ User ${userId}: Level ${oldLevel} → ${newLevel} (XP: ${user.xp})`);
+    }
+
+    return {
+      userId,
+      oldLevel,
+      newLevel,
+      xp: user.xp,
+      nextLevelXp,
+      leveledUp: newLevel > oldLevel
+    };
+  }
+
+  /**
+   * 🔄 Recalculer TOUS les niveaux
+   */
+  async recalculateAllLevels() {
+    const users = await this.prisma.user.findMany({
+      where: { status: 'active' },
+      select: { id: true, xp: true, level: true }
+    });
+
+    const levelUps: any[] = [];
+    let updatedCount = 0;
+
+    for (const user of users) {
+      const newLevel = this.calculateLevel(user.xp);
+
+      if (newLevel !== user.level) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            level: newLevel,
+            next_level_xp: this.calculateNextLevelXp(newLevel),
+            updated_at: new Date()
+          }
+        });
+
+        levelUps.push({
+          userId: user.id,
+          oldLevel: user.level,
+          newLevel,
+          xp: user.xp
+        });
+
+        updatedCount++;
+      }
+    }
+
+    return {
+      message: 'Recalcul terminé',
+      updated: updatedCount,
+      usersProcessed: users.length,
+      levelUps,
+      timestamp: new Date().toISOString()
+    };
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 }

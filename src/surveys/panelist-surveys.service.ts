@@ -2,6 +2,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { RewardsService } from '../rewards/services/rewards.service'; // ✅ AJOUT
 
 type ListStatus = 'all' | 'available' | 'in_progress' | 'completed';
 type ListSort = 'published_at' | 'popular' | 'reward' | 'duration';
@@ -9,7 +10,7 @@ type ListOrder = 'asc' | 'desc';
 
 @Injectable()
 export class PanelistSurveysService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private rewardsService: RewardsService, ) {}
 
   // ========================================================
   // LISTING - CORRIGÉ
@@ -116,6 +117,12 @@ export class PanelistSurveysService {
           current_participants: true,
           max_participants: true,
           completion_rate: true,
+
+          // ✅ AJOUTER CES 3 LIGNES
+          cover_image_url: true,
+          cover_image_public_id: true,
+          cover_image_metadata: true,
+
           _count: { select: { user_surveys: true } },
         },
       }),
@@ -395,6 +402,9 @@ export class PanelistSurveysService {
     return userSurvey;
   }
 
+// ========================================================
+  // ✅ MÉTHODE CORRIGÉE - completeSurvey
+  // ========================================================
   async completeSurvey(surveyId: number, userId: number, payload: any) {
     const userSurvey = await this.prisma.userSurvey.findUnique({
       where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
@@ -409,6 +419,7 @@ export class PanelistSurveysService {
     const durationSeconds = payload.time_spent ||
       Math.floor((Date.now() - userSurvey.started_at.getTime()) / 1000);
 
+    // 1️⃣ Marquer le sondage comme complété
     const completed = await this.prisma.userSurvey.update({
       where: { id: userSurvey.id },
       data: {
@@ -422,28 +433,40 @@ export class PanelistSurveysService {
       },
     });
 
+    // 2️⃣ ✅ UTILISER rewardsService au lieu de mettre à jour directement
+    // Ceci va :
+    // - Ajouter l'XP
+    // - Calculer le nouveau niveau automatiquement
+    // - Créer la transaction XP
+    // - Débloquer les badges si level up
+    const rewards = await this.rewardsService.awardSurveyCompletion(
+      userId,
+      surveyId,
+      1.0 // completionQuality = 100%
+    );
+
+    // 3️⃣ Ajouter les points (séparément car rewards ne gère que l'XP)
     await this.prisma.user.update({
       where: { id: userId },
       data: {
-        xp: { increment: userSurvey.survey.xp_reward },
         total_points: { increment: userSurvey.survey.points_reward },
         available_points: { increment: userSurvey.survey.points_reward },
       },
     });
 
-    await this.prisma.xpTransaction.create({
-      data: {
-        user_id: userId,
-        amount: userSurvey.survey.xp_reward,
-        action_type: 'survey_completed',
-        source_type: 'survey',
-        source_id: surveyId,
-        description: `Sondage "${userSurvey.survey.title}" complété`,
+    // 4️⃣ Retourner la réponse complétée + les récompenses
+    return {
+      ...completed,
+      rewards: {
+        xp_awarded: rewards.xpAwarded,
+        points_awarded: userSurvey.survey.points_reward,
+        leveled_up: rewards.leveledUp,
+        new_level: rewards.newLevel,
+        badges_unlocked: rewards.badgesUnlocked,
       },
-    });
-
-    return completed;
+    };
   }
+
 
   async getMyResponse(surveyId: number, userId: number) {
     return this.prisma.userSurvey.findUnique({

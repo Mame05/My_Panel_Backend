@@ -39,7 +39,7 @@ import { RewardsService } from './services/rewards.service';
     // ✅ NOUVEAUX : Hooks et intégrations
     SurveyCompletionHook,
     ReferralHook,
-    XpAttributionInterceptor,
+   // XpAttributionInterceptor,
     DailyLoginMiddleware,
   ],
   exports: [

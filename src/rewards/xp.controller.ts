@@ -245,4 +245,39 @@ export class XpController {
       timestamp: new Date().toISOString()
     };
   }
+
+
+
+
+
+
+
+  /**
+   * 🔄 Recalculer tous les niveaux (Admin)
+   */
+  @Post('admin/recalculate-levels')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('rewards', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Recalculer tous les niveaux' })
+  async recalculateLevels() {
+    return this.xpService.recalculateAllLevels();
+  }
+
+  /**
+   * 🔄 Recalculer niveau utilisateur (Admin)
+   */
+  @Post('admin/recalculate-level/:userId')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('rewards', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Recalculer niveau d\'un utilisateur' })
+  @ApiParam({ name: 'userId' })
+  async recalculateUserLevel(@Param('userId', ParseIntPipe) userId: number) {
+    return this.xpService.recalculateUserLevel(userId);
+  }
+
+
+
+
 }

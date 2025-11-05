@@ -13,12 +13,14 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { RewardsModule } from '../rewards/rewards.module';
 import { PanelistSurveysController } from './panelist-surveys.controller';
 import { PanelistSurveysService } from './panelist-surveys.service';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 
 @Module({
   imports: [
     PrismaModule,        // Pour l'accès à la base de données
     AuthModule,  // ← MANQUANT pour les Guards
     RewardsModule,
+    CloudinaryModule,
   ],
   controllers: [SurveysController, PanelistSurveysController],
   providers: [SurveysService, PanelistSurveysService],

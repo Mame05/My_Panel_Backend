@@ -171,6 +171,11 @@ model User {
 
   profile_data Json @default("{}")
 
+  // ✅ NOUVEAUX CHAMPS POUR PHOTO DE PROFIL
+  avatar_url       String? @db.VarChar(500)
+  avatar_public_id String? @db.VarChar(255)
+  avatar_metadata  Json?   @default("{}")
+
   xp               Int @default(0)
   level            Int @default(1)
   next_level_xp    Int @default(100)
@@ -299,6 +304,11 @@ model Survey {
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt
   legacy_id  Int?     @unique
+
+  // ✅ AJOUTER CES 3 CHAMPS POUR L'IMAGE DE COUVERTURE
+  cover_image_url       String? @db.VarChar(500)
+  cover_image_public_id String? @db.VarChar(255)
+  cover_image_metadata  Json?   @default("{}")
 
   user_surveys    UserSurvey[]
   survey_analyses SurveyAnalysis[]

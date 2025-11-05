@@ -5,11 +5,13 @@ import { UsersService } from './users.service';
 
 import { AuthModule } from '../auth/auth.module';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 
 @Module({
   imports: [
     PrismaModule,
-    AuthModule // Pour SecurityService et les guards
+    AuthModule, // Pour SecurityService et les guards
+    CloudinaryModule,  // ✅ AJOUTER
   ],
   controllers: [UsersController],
   providers: [UsersService],

@@ -5,10 +5,11 @@ import { Injectable, NotFoundException, BadRequestException, ForbiddenException 
 import { CreateSurveyDto, UpdateSurveyDto, CreateSurveyResponseDto, SurveyFilterDto } from './dto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
 
 @Injectable()
 export class SurveysService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService,  private cloudinaryService: CloudinaryService,) {}
 
 // ========================================================================================
   // 📋 GESTION DES SONDAGES (CRUD) - CORRIGÉ
@@ -2398,6 +2399,219 @@ export class SurveysService {
       .sort((a, b) => Number(b.count ?? 0) - Number(a.count ?? 0))
       .slice(0, 15);
   }
+
+
+
+
+
+
+
+
+
+
+  // ========================================================================================
+  // 📸 GESTION DES IMAGES
+  // ========================================================================================
+
+
+  /**
+   * 📸 UPLOAD IMAGE DE COUVERTURE
+   */
+  async uploadCoverImage(surveyId: number, file: Express.Multer.File) {
+    // Vérifier que le survey existe
+    const survey = await this.prisma.survey.findUnique({
+      where: { id: surveyId },
+      select: { id: true, title: true, cover_image_public_id: true },
+    });
+
+    if (!survey) {
+      throw new NotFoundException(`Survey #${surveyId} non trouvé`);
+    }
+
+    // Supprimer l'ancienne image si elle existe
+    if (survey.cover_image_public_id) {
+      try {
+        await this.cloudinaryService.deleteFile(survey.cover_image_public_id); // ✅ CORRIGÉ
+        console.log('✅ Ancienne cover image supprimée:', survey.cover_image_public_id);
+      } catch (error) {
+        console.warn('⚠️ Erreur lors de la suppression de l\'ancienne image:', error);
+        // Continuer même si la suppression échoue
+      }
+    }
+
+    // ✅ CORRIGÉ: Upload vers Cloudinary avec votre API
+    const options = {
+      folder: 'afrik-survey/surveys/covers',
+      public_id: `survey-${surveyId}`,
+      resource_type: 'image' as const,
+      transformation: [
+        { width: 1200, height: 630, crop: 'fill' },
+        { quality: 'auto', fetch_format: 'auto' },
+      ],
+    };
+
+    const result = await this.cloudinaryService.uploadFile(file, options);
+
+    console.log('✅ Cover image uploadée:', result.publicId);
+
+    // Mettre à jour la DB
+    const updatedSurvey = await this.prisma.survey.update({
+      where: { id: surveyId },
+      data: {
+        cover_image_url: result.url,
+        cover_image_public_id: result.publicId,
+        cover_image_metadata: {
+          width: result.metadata.width,
+          height: result.metadata.height,
+          format: result.metadata.format,
+          size: result.metadata.size,
+          uploadedAt: new Date().toISOString(),
+        },
+      },
+    });
+
+    return {
+      message: 'Image de couverture uploadée avec succès',
+      survey: {
+        id: updatedSurvey.id,
+        title: updatedSurvey.title,
+        cover_image_url: updatedSurvey.cover_image_url,
+      },
+      imageUrls: {
+        thumbnail: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 200, height: 150, crop: 'fill' } // ✅ CORRIGÉ: objet transformation
+        ),
+        medium: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 600, height: 400, crop: 'fill' } // ✅ CORRIGÉ: objet transformation
+        ),
+        large: result.url,
+      },
+    };
+  }
+
+  /**
+   * 🗑️ SUPPRIMER IMAGE DE COUVERTURE
+   */
+  async deleteCoverImage(surveyId: number) {
+    const survey = await this.prisma.survey.findUnique({
+      where: { id: surveyId },
+      select: { id: true, cover_image_public_id: true },
+    });
+
+    if (!survey) {
+      throw new NotFoundException(`Survey #${surveyId} non trouvé`);
+    }
+
+    if (!survey.cover_image_public_id) {
+      throw new BadRequestException('Aucune image de couverture à supprimer');
+    }
+
+    // Supprimer de Cloudinary
+    await this.cloudinaryService.deleteFile(survey.cover_image_public_id); // ✅ CORRIGÉ
+    console.log('✅ Cover image supprimée:', survey.cover_image_public_id);
+
+    // Mettre à jour la DB
+    await this.prisma.survey.update({
+      where: { id: surveyId },
+      data: {
+        cover_image_url: null,
+        cover_image_public_id: null,
+        cover_image_metadata: Prisma.JsonNull,
+      },
+    });
+
+    return {
+      message: 'Image de couverture supprimée avec succès',
+    };
+  }
+
+  /**
+   * 📸 UPLOAD IMAGE POUR UNE QUESTION
+   */
+  async uploadQuestionImage(
+    surveyId: number,
+    file: Express.Multer.File,
+    questionName: string,
+    type: 'question' | 'choice',
+    choiceName?: string,
+  ) {
+    // Vérifier que le survey existe
+    const survey = await this.prisma.survey.findUnique({
+      where: { id: surveyId },
+      select: { id: true, title: true },
+    });
+
+    if (!survey) {
+      throw new NotFoundException(`Survey #${surveyId} non trouvé`);
+    }
+
+    // Construire le folder et publicId
+    const folder = `afrik-survey/surveys/questions/${surveyId}`;
+    const publicId =
+      type === 'choice'
+        ? `${questionName}-${choiceName}`
+        : `question-${questionName}`;
+
+    // ✅ CORRIGÉ: Upload vers Cloudinary avec votre API
+    const options = {
+      folder: folder,
+      public_id: publicId,
+      resource_type: 'image' as const,
+      transformation: [
+        { width: 800, height: 600, crop: 'limit' },
+        { quality: 'auto', fetch_format: 'auto' },
+      ],
+    };
+
+    const result = await this.cloudinaryService.uploadFile(file, options);
+
+    console.log('✅ Question image uploadée:', result.publicId);
+
+    return {
+      message: 'Image uploadée avec succès',
+      imageUrl: result.url,
+      imagePublicId: result.publicId,
+      imageMetadata: {
+        width: result.metadata.width,
+        height: result.metadata.height,
+        format: result.metadata.format,
+        size: result.metadata.size,
+        uploadedAt: new Date().toISOString(),
+      },
+      imageUrls: {
+        thumbnail: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 200, height: 150, crop: 'fill' } // ✅ CORRIGÉ: objet transformation
+        ),
+        medium: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 600, height: 400, crop: 'fill' } // ✅ CORRIGÉ: objet transformation
+        ),
+        large: result.url,
+      },
+    };
+  }
+
+
+  /**
+   * 🗑️ SUPPRIMER IMAGE D'UNE QUESTION
+   */
+  async deleteQuestionImage(publicId: string) {
+    if (!publicId) {
+      throw new BadRequestException('publicId requis');
+    }
+
+    // Supprimer de Cloudinary
+    await this.cloudinaryService.deleteFile(publicId); // ✅ CORRIGÉ
+    console.log('✅ Question image supprimée:', publicId);
+
+    return {
+      message: 'Image supprimée avec succès',
+    };
+  }
+
 
 
 }

@@ -13,12 +13,15 @@ import { UpdateUserStatusDto } from './dto/update-user-status.dto';
 import { SecurityService } from '../auth/services/security.service';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { Prisma } from '@prisma/client';
 
 @Injectable()
 export class UsersService {
   constructor(
     public prisma: PrismaService, // Public pour être accessible depuis le controller
     private securityService: SecurityService,
+    private cloudinaryService: CloudinaryService,  // ✅ AJOUTER
   ) {}
 
   /**
@@ -706,4 +709,140 @@ export class UsersService {
       sessions_terminated: result.count
     };
   }
+
+
+
+  // ========================================================================
+// 📸 MÉTHODES AVATAR - À AJOUTER À LA FIN DE users.service.ts
+// ========================================================================
+
+  /**
+   * 📸 UPLOAD AVATAR UTILISATEUR
+   */
+  async uploadAvatar(userId: number, file: Express.Multer.File) {
+    // 1. Vérifier que l'utilisateur existe
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, avatar_public_id: true, firstname: true, lastname: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException(`Utilisateur #${userId} non trouvé`);
+    }
+
+    // 2. Supprimer l'ancien avatar si existant
+    if (user.avatar_public_id) {
+      await this.cloudinaryService.deleteAvatar(user.avatar_public_id);
+    }
+
+    // 3. Upload le nouvel avatar
+    const uploadResult = await this.cloudinaryService.uploadAvatar(file, userId);
+
+    // 4. Mettre à jour en base de données
+    const updatedUser = await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        avatar_url: uploadResult.url,
+        avatar_public_id: uploadResult.publicId,
+        avatar_metadata: uploadResult.metadata,
+      },
+      select: {
+        id: true,
+        firstname: true,
+        lastname: true,
+        email: true,
+        avatar_url: true,
+        avatar_metadata: true,
+      },
+    });
+
+    // 5. Log de l'événement
+    await this.securityService.logEvent({
+      user_id: userId,
+      event_type: 'avatar_uploaded',
+      severity: 'low',
+      description: 'Avatar utilisateur mis à jour',
+      ip_address: '127.0.0.1',
+      metadata: {
+        public_id: uploadResult.publicId,
+        size: uploadResult.metadata.size,
+      },
+    });
+
+    return {
+      message: 'Avatar mis à jour avec succès',
+      user: updatedUser,
+      avatarUrls: this.cloudinaryService.getAvatarUrls(uploadResult.publicId),
+    };
+  }
+
+  /**
+   * 🗑️ SUPPRIMER AVATAR UTILISATEUR
+   */
+  /**
+   * 🗑️ SUPPRIMER AVATAR UTILISATEUR
+   */
+  async deleteAvatar(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, avatar_public_id: true, email: true },
+    });
+
+    if (!user) {
+      throw new NotFoundException(`Utilisateur #${userId} non trouvé`);
+    }
+
+    if (!user.avatar_public_id) {
+      throw new BadRequestException('Aucun avatar à supprimer');
+    }
+
+    // Supprimer de Cloudinary
+    await this.cloudinaryService.deleteAvatar(user.avatar_public_id);
+    console.log('✅ Avatar supprimé de Cloudinary:', user.avatar_public_id);
+
+    // Mettre à jour la DB - ✅ CORRECTION ICI
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        avatar_url: null,
+        avatar_public_id: null,
+        avatar_metadata: Prisma.JsonNull,  // ✅ CHANGÉ : null → Prisma.JsonNull
+      },
+    });
+
+    // Log de l'événement
+    await this.securityService.logEvent({
+      user_id: userId,
+      event_type: 'avatar_deleted',
+      severity: 'low',
+      description: 'Avatar utilisateur supprimé',
+      ip_address: '127.0.0.1',
+      metadata: {
+        deleted_public_id: user.avatar_public_id,
+      },
+    });
+
+    return {
+      message: 'Avatar supprimé avec succès',
+    };
+  }
+
+  /**
+   * 🖼️ OBTENIR LES URLs DE L'AVATAR EN DIFFÉRENTES TAILLES
+   */
+  async getAvatarUrls(userId: number) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { avatar_public_id: true },
+    });
+
+    if (!user?.avatar_public_id) {
+      return null;
+    }
+
+    return this.cloudinaryService.getAvatarUrls(user.avatar_public_id);
+  }
+
+
+
 }

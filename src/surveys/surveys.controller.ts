@@ -18,6 +18,8 @@ import {
   ValidationPipe,
   Put,
   BadRequestException,
+  UseInterceptors,        // ✅ AJOUT
+  UploadedFile,          // ✅ AJOUT
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -26,7 +28,6 @@ import {
   ApiParam,
   ApiQuery,
   ApiBearerAuth,
-  ApiBody
 } from '@nestjs/swagger';
 import { SurveysService } from './surveys.service';
 import {
@@ -49,6 +50,10 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 
 import { ParseBoolPipe } from '@nestjs/common';
+
+import { FileInterceptor } from '@nestjs/platform-express';  // ✅ AJOUT
+import { ApiConsumes, ApiBody } from '@nestjs/swagger';      // ✅ AJOUT (si
+
 
 @ApiTags('📋 Surveys Management')
 @Controller('surveys')
@@ -1062,6 +1067,234 @@ export class SurveysController {
   ) {
     return this.surveysService.validateSurveyResponse(surveyId, responseId, isValid);
   }
+
+
+
+
+  /**
+   * 📸 Upload image de couverture du survey (ADMIN)
+   * POST /surveys/:id/cover-image
+   */
+  @Post(':id/cover-image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'Image de couverture (JPG, PNG, WEBP, GIF - max 5MB)'
+        },
+      },
+      required: ['file']
+    },
+  })
+  @ApiOperation({
+    summary: 'Upload image de couverture',
+    description: 'Téléverser une image de couverture pour un sondage (Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiResponse({
+    status: 200,
+    description: 'Image uploadée avec succès',
+    schema: {
+      example: {
+        message: 'Image de couverture uploadée avec succès',
+        survey: {
+          id: 1,
+          title: 'Mon sondage',
+          cover_image_url: 'https://res.cloudinary.com/...'
+        },
+        imageUrls: {
+          thumbnail: 'https://res.cloudinary.com/.../c_thumb,w_200,h_150',
+          medium: 'https://res.cloudinary.com/.../c_fill,w_600,h_400',
+          large: 'https://res.cloudinary.com/...'
+        }
+      }
+    }
+  })
+  @ApiResponse({ status: 400, description: 'Aucun fichier fourni' })
+  @ApiResponse({ status: 404, description: 'Sondage non trouvé' })
+  async uploadCoverImage(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    return this.surveysService.uploadCoverImage(id, file);
+  }
+
+  /**
+   * 🗑️ Supprimer image de couverture du survey (ADMIN)
+   * DELETE /surveys/:id/cover-image
+   */
+  @Delete(':id/cover-image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @ApiOperation({
+    summary: 'Supprimer image de couverture',
+    description: 'Supprimer l\'image de couverture d\'un sondage (Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiResponse({
+    status: 200,
+    description: 'Image supprimée avec succès',
+    schema: {
+      example: {
+        message: 'Image de couverture supprimée avec succès'
+      }
+    }
+  })
+  @ApiResponse({ status: 404, description: 'Sondage non trouvé ou aucune image' })
+  async deleteCoverImage(@Param('id', ParseIntPipe) id: number) {
+    return this.surveysService.deleteCoverImage(id);
+  }
+
+  /**
+   * 📸 Upload image pour une question (ADMIN)
+   * POST /surveys/:id/question-image
+   * Body multipart: { file, questionName, type, choiceName? }
+   */
+  @Post(':id/question-image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'Image pour question ou choix'
+        },
+        questionName: {
+          type: 'string',
+          description: 'Nom de la question (ex: q1, question_satisfaction)'
+        },
+        type: {
+          type: 'string',
+          enum: ['question', 'choice'],
+          description: 'Type d\'image : pour la question ou pour un choix'
+        },
+        choiceName: {
+          type: 'string',
+          description: 'Nom du choix si type=choice (ex: choice1, produitA)'
+        },
+      },
+      required: ['file', 'questionName', 'type']
+    },
+  })
+  @ApiOperation({
+    summary: 'Upload image pour question',
+    description: 'Téléverser une image pour une question ou un choix de réponse (Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiResponse({
+    status: 200,
+    description: 'Image uploadée avec succès',
+    schema: {
+      example: {
+        message: 'Image uploadée avec succès',
+        imageUrl: 'https://res.cloudinary.com/...',
+        imagePublicId: 'afrik-survey/surveys/questions/1/question-q1',
+        imageMetadata: {
+          width: 800,
+          height: 600,
+          format: 'jpg',
+          size: 150000,
+          uploadedAt: '2025-01-15T12:00:00Z'
+        },
+        imageUrls: {
+          thumbnail: 'https://res.cloudinary.com/.../c_thumb,w_200,h_150',
+          medium: 'https://res.cloudinary.com/.../c_fill,w_600,h_400',
+          large: 'https://res.cloudinary.com/...'
+        }
+      }
+    }
+  })
+  @ApiResponse({ status: 400, description: 'Fichier ou paramètres manquants' })
+  async uploadQuestionImage(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+    @Body('questionName') questionName: string,
+    @Body('type') type: 'question' | 'choice',
+    @Body('choiceName') choiceName?: string,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    if (!questionName) {
+      throw new BadRequestException('questionName requis');
+    }
+
+    if (!type || !['question', 'choice'].includes(type)) {
+      throw new BadRequestException('type doit être "question" ou "choice"');
+    }
+
+    return this.surveysService.uploadQuestionImage(
+      id,
+      file,
+      questionName,
+      type,
+      choiceName,
+    );
+  }
+
+  /**
+   * 🗑️ Supprimer image d'une question (ADMIN)
+   * DELETE /surveys/:id/question-image
+   * Body: { publicId }
+   */
+  @Delete(':id/question-image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['update'])
+  @ApiOperation({
+    summary: 'Supprimer image de question',
+    description: 'Supprimer une image de question ou de choix (Admin)'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        publicId: {
+          type: 'string',
+          description: 'Public ID Cloudinary de l\'image à supprimer'
+        }
+      },
+      required: ['publicId']
+    }
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Image supprimée avec succès',
+    schema: {
+      example: {
+        message: 'Image supprimée avec succès'
+      }
+    }
+  })
+  @ApiResponse({ status: 400, description: 'publicId manquant' })
+  async deleteQuestionImage(
+    @Param('id', ParseIntPipe) id: number,
+    @Body('publicId') publicId: string,
+  ) {
+    if (!publicId) {
+      throw new BadRequestException('publicId requis');
+    }
+
+    return this.surveysService.deleteQuestionImage(publicId);
+  }
+
 
 
 

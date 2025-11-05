@@ -29,6 +29,16 @@ import { RequirePermissions } from '../auth/decorators/permissions.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RBACGuard } from '../guards/rbac.guard';
 
+
+import {
+  UseInterceptors,
+  UploadedFile,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiBody } from '@nestjs/swagger';
+
+
+
 @ApiTags('👥 Users Management')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
@@ -349,6 +359,142 @@ export class UsersController {
     @CurrentUser() user: any
   ) {
     return this.usersService.logoutUserAllSessions(id, user.userId);
+  }
+
+
+  // ========================================================================
+// 📸 ENDPOINTS AVATAR - À AJOUTER À LA FIN DE users.controller.ts
+// ========================================================================
+
+  /**
+   * 📸 UPLOAD MON AVATAR (utilisateur connecté)
+   */
+  @Post('me/avatar')
+  @ApiOperation({
+    summary: 'Upload mon avatar',
+    description: 'Permet à un utilisateur de télécharger sa photo de profil'
+  })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+          description: 'Image JPG, PNG, WEBP ou GIF (max 5MB)'
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Avatar uploadé avec succès' })
+  @ApiResponse({ status: 400, description: 'Fichier invalide ou trop volumineux' })
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadMyAvatar(
+    @UploadedFile() file: Express.Multer.File,
+    @CurrentUser() user: any,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    const userId = user.sub || user.userId || user.id;
+    return this.usersService.uploadAvatar(userId, file);
+  }
+
+  /**
+   * 🗑️ SUPPRIMER MON AVATAR
+   */
+  @Delete('me/avatar')
+  @ApiOperation({
+    summary: 'Supprimer mon avatar',
+    description: 'Supprime la photo de profil de l\'utilisateur connecté'
+  })
+  @ApiResponse({ status: 200, description: 'Avatar supprimé avec succès' })
+  @ApiResponse({ status: 400, description: 'Aucun avatar à supprimer' })
+  async deleteMyAvatar(@CurrentUser() user: any) {
+    const userId = user.sub || user.userId || user.id;
+    return this.usersService.deleteAvatar(userId);
+  }
+
+  /**
+   * 🖼️ OBTENIR LES URLs DE MON AVATAR
+   */
+  @Get('me/avatar/urls')
+  @ApiOperation({
+    summary: 'Obtenir les URLs de mon avatar en différentes tailles',
+    description: 'Retourne 4 tailles : thumbnail (50px), small (100px), medium (200px), large (400px)'
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'URLs de l\'avatar',
+    schema: {
+      example: {
+        thumbnail: 'https://res.cloudinary.com/.../w_50,h_50/avatar.jpg',
+        small: 'https://res.cloudinary.com/.../w_100,h_100/avatar.jpg',
+        medium: 'https://res.cloudinary.com/.../w_200,h_200/avatar.jpg',
+        large: 'https://res.cloudinary.com/.../w_400,h_400/avatar.jpg'
+      }
+    }
+  })
+  async getMyAvatarUrls(@CurrentUser() user: any) {
+    const userId = user.sub || user.userId || user.id;
+    return this.usersService.getAvatarUrls(userId);
+  }
+
+  /**
+   * 📸 UPLOAD AVATAR D'UN UTILISATEUR (Admin seulement)
+   */
+  @Post(':id/avatar')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['update'])
+  @ApiOperation({
+    summary: 'Upload avatar d\'un utilisateur (Admin)',
+    description: 'Permet à un admin de télécharger l\'avatar d\'un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiConsumes('multipart/form-data')
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        file: {
+          type: 'string',
+          format: 'binary',
+        },
+      },
+    },
+  })
+  @ApiResponse({ status: 200, description: 'Avatar uploadé avec succès' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  @UseInterceptors(FileInterceptor('file'))
+  async uploadUserAvatar(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    return this.usersService.uploadAvatar(id, file);
+  }
+
+  /**
+   * 🗑️ SUPPRIMER AVATAR D'UN UTILISATEUR (Admin)
+   */
+  @Delete(':id/avatar')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['update'])
+  @ApiOperation({
+    summary: 'Supprimer avatar d\'un utilisateur (Admin)',
+    description: 'Permet à un admin de supprimer l\'avatar d\'un utilisateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID de l\'utilisateur' })
+  @ApiResponse({ status: 200, description: 'Avatar supprimé avec succès' })
+  @ApiResponse({ status: 403, description: 'Permissions insuffisantes' })
+  async deleteUserAvatar(@Param('id', ParseIntPipe) id: number) {
+    return this.usersService.deleteAvatar(id);
   }
 
 

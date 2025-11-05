@@ -116,13 +116,15 @@ export class RegisterDto {
   @IsDateString()
   birthDate?: string;
 
-  @ApiPropertyOptional({
-    description: 'ID du pays',
-    example: 1
+// Dans RegisterDto
+  @ApiProperty({  // ← Changer de ApiPropertyOptional
+    description: 'ID du pays (OBLIGATOIRE)',
+    example: 1,
+    required: true  // ← Ajouter
   })
-  @IsOptional()
-  @IsInt()
-  countryId?: number;
+  @IsNotEmpty({ message: 'Le pays est requis' })  // ← Ajouter
+  @IsInt({ message: 'Le pays doit être un nombre' })
+  countryId: number;  // ← Enlever le "?"
 
   @ApiPropertyOptional({
     description: 'Ville',
