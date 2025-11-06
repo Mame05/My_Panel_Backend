@@ -361,6 +361,9 @@ export class AnalysisService {
     userHasCommented = false
   ): AnalysisResponseDto {
     return {
+
+
+
       id: analysis.id,
       surveyId: analysis.survey_id,
       title: analysis.title,
