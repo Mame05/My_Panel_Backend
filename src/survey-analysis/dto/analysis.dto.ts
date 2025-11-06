@@ -362,6 +362,40 @@ export class SurveyResponseDto {
   @ApiProperty({ description: 'Titre du sondage', example: 'Préférences Culinaires' })
   title: string;
 
+  // ✅ AJOUTER CES 3 PROPRIÉTÉS
+  @ApiPropertyOptional({
+    description: 'URL de l\'image de couverture du sondage',
+    example: 'https://res.cloudinary.com/afrik-survey/image/upload/v1234567890/surveys/cover-123.jpg',
+    nullable: true
+  })
+  coverImageUrl?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Public ID Cloudinary de l\'image',
+    example: 'afrik-survey/surveys/covers/survey-123',
+    nullable: true
+  })
+  coverImagePublicId?: string | null;
+
+  @ApiPropertyOptional({
+    description: 'Métadonnées de l\'image (largeur, hauteur, format, taille)',
+    example: {
+      width: 1200,
+      height: 630,
+      format: 'jpg',
+      size: 245678,
+      uploadedAt: '2024-01-15T10:30:00.000Z'
+    },
+    nullable: true
+  })
+  coverImageMetadata?: {
+    width: number;
+    height: number;
+    format: string;
+    size: number;
+    uploadedAt: string;
+  } | null;
+
   @ApiPropertyOptional({
     description: 'Catégorie du sondage',
     type: CategoryResponseDto

@@ -669,6 +669,8 @@ export class PanelistDashboardService {
     latestAnalysis: any | null;
   }> {
     try {
+      const newItemThresholdMs = 3 * 24 * 60 * 60 * 1000;
+
       const [latestSurvey, latestAnalysis] = await Promise.all([
         // Dernier sondage publié
         this.prisma.survey.findFirst({
@@ -685,9 +687,12 @@ export class PanelistDashboardService {
             estimated_duration: true,
             points_reward: true,
             xp_reward: true,
+            cover_image_url: true,          // ✅ Survey a ce champ
+            cover_image_metadata: true,
             category: {
               select: {
                 id: true,
+                key: true,
                 name: true,
                 icon: true,
                 color: true,
@@ -714,15 +719,19 @@ export class PanelistDashboardService {
             like_count: true,
             comment_count: true,
             ai_generated: true,
+            // ❌ PAS de cover_image_url ici - SurveyAnalysis n'a pas ce champ
             survey: {
               select: {
                 id: true,
                 title: true,
+                cover_image_url: true,        // ✅ Prendre l'image du Survey parent
                 category: {
                   select: {
                     id: true,
+                    key: true,
                     name: true,
                     icon: true,
+                    color: true,
                   },
                 },
               },
@@ -739,15 +748,15 @@ export class PanelistDashboardService {
             description: latestSurvey.description,
             publishedAt: latestSurvey.published_at,
             estimatedDuration: latestSurvey.estimated_duration,
-            pointsReward: latestSurvey.points_reward,
-            xpReward: latestSurvey.xp_reward,
+            rewardPoints: latestSurvey.points_reward,
+            rewardXp: latestSurvey.xp_reward,
+            coverImageUrl: latestSurvey.cover_image_url,
             category: latestSurvey.category,
-            viewCount: latestSurvey.view_count,
+            views: latestSurvey.view_count,
             completionRate: latestSurvey.completion_rate,
-            isNew:
-              latestSurvey.published_at &&
-              new Date().getTime() - new Date(latestSurvey.published_at).getTime() <
-              3 * 24 * 60 * 60 * 1000, // 3 jours
+            isNew: latestSurvey.published_at
+              ? (new Date().getTime() - new Date(latestSurvey.published_at).getTime()) < newItemThresholdMs
+              : false,
           }
           : null,
 
@@ -757,15 +766,21 @@ export class PanelistDashboardService {
             title: latestAnalysis.title,
             excerpt: this.createExcerpt(latestAnalysis.content, 150),
             publishedAt: latestAnalysis.published_at,
-            viewCount: latestAnalysis.view_count,
-            likeCount: latestAnalysis.like_count,
-            commentCount: latestAnalysis.comment_count,
-            aiGenerated: latestAnalysis.ai_generated,
-            survey: latestAnalysis.survey,
-            isNew:
-              latestAnalysis.published_at &&
-              new Date().getTime() - new Date(latestAnalysis.published_at).getTime() <
-              3 * 24 * 60 * 60 * 1000, // 3 jours
+            views: latestAnalysis.view_count,
+            likes: latestAnalysis.like_count,
+            comments: latestAnalysis.comment_count,
+            isAiGenerated: latestAnalysis.ai_generated,
+            coverImageUrl: latestAnalysis.survey.cover_image_url,  // ✅ Image du Survey parent
+            surveyId: latestAnalysis.survey.id,
+            surveyTitle: latestAnalysis.survey.title,
+            surveyCoverImage: latestAnalysis.survey.cover_image_url, // ✅ Même chose
+            categoryId: latestAnalysis.survey.category?.id,
+            categoryName: latestAnalysis.survey.category?.name,
+            categoryKey: latestAnalysis.survey.category?.key,
+            categoryIcon: latestAnalysis.survey.category?.icon,
+            isNew: latestAnalysis.published_at
+              ? (new Date().getTime() - new Date(latestAnalysis.published_at).getTime()) < newItemThresholdMs
+              : false,
           }
           : null,
       };

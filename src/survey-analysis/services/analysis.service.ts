@@ -74,8 +74,23 @@ export class AnalysisService {
         where,
         include: {
           survey: {
-            include: {
-              category: true
+            select: {
+              id: true,
+              title: true,
+
+              // ✅ AJOUTER CES 3 LIGNES
+              cover_image_url: true,
+              cover_image_public_id: true,
+              cover_image_metadata: true,
+
+              category: {
+                select: {
+                  id: true,
+                  name: true,
+                  icon: true,
+                  color: true
+                }
+              }
             }
           }
         },
@@ -361,15 +376,23 @@ export class AnalysisService {
       createdAt: analysis.created_at,
       updatedAt: analysis.updated_at,
       publishedAt: analysis.published_at,
+
       survey: analysis.survey ? {
         id: analysis.survey.id,
         title: analysis.survey.title,
+
+        // ✅ AJOUTER CES 3 LIGNES
+        coverImageUrl: analysis.survey.cover_image_url,
+        coverImagePublicId: analysis.survey.cover_image_public_id,
+        coverImageMetadata: analysis.survey.cover_image_metadata,
+
         category: analysis.survey.category ? {
           id: analysis.survey.category.id,
           name: analysis.survey.category.name,
           icon: analysis.survey.category.icon
         } : undefined
       } : undefined,
+
       userHasLiked,
       userHasCommented
     };
