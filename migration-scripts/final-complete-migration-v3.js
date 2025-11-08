@@ -1,16 +1,17 @@
-// migration-scripts/final-complete-migration-v3.js
-// Migration COMPLÈTE avec corrections target_type + badges
+// migration-scripts/final-complete-migration-v3-corrected.js
+// Migration COMPLÈTE avec corrections points/XP (SANS MULTIPLICATION)
 // - Référentiels: pays, catégories, professions, niveaux d'éducation
 // - Utilisateurs (+ passwords)
 // - Sondages + participations (SurveyJS)
 // - Analyses IA
-// - Badges + User Badges (NOUVEAU)
+// - Badges + User Badges
 // - Commentaires: analyses (survey_analysis) + sondages (survey)
 // - Likes: analyses + sondages
 // - Paiements: méthodes + paiements panélistes + participants
 // - Réglages d'app
 // - Statistiques finales
 //
+// ✅ CORRECTIONS: Pas de multiplication pour points et XP (mark = points = XP)
 // Pré-requis : PRISMA connecté à PostgreSQL, MySQL accessible depuis .env
 // Safe à relancer (upserts / contrôles d'existence)
 
@@ -54,7 +55,7 @@ function mapPayStatus(code) {
 
 // ------------------------ Orchestrateur ------------------------
 async function run() {
-  console.log('🚀 MIGRATION COMPLÈTE V3 (Corrigée + Badges)');
+  console.log('🚀 MIGRATION COMPLÈTE V3 (CORRIGÉE - SANS MULTIPLICATION POINTS/XP)');
   console.log('='.repeat(80));
 
   const t0 = Date.now();
@@ -80,20 +81,20 @@ async function run() {
     console.log('\n🟠 ÉTAPE 4 • Analyses IA');
     await migrateSurveyAnalyses();
 
-    // 5) Gamification (NOUVEAU)
+    // 5) Gamification
     console.log('\n🏆 ÉTAPE 5 • Gamification');
     await migrateBadges();
     await migrateUserBadges();
 
     // 6) Social: Commentaires + Likes
     console.log('\n🟠 ÉTAPE 6 • Social (Commentaires & Likes)');
-    await migrateCommentsAll(); // Corrigé avec target_type différencié
-    await migrateLikesAll();    // Corrigé avec target_type différencié
+    await migrateCommentsAll();
+    await migrateLikesAll();
 
     // 7) Paiements
     console.log('\n💰 ÉTAPE 7 • Paiements');
     await migratePaymentMethods();
-    await migrateParticipants(); // NOUVEAU
+    await migrateParticipants();
     await migratePaymentsPanelists();
 
     // 8) Réglages app
@@ -293,14 +294,15 @@ async function migrateUsers() {
       let st = 'active';
       if (u.status === 20 || u.status === 2 || u.status === 9) st = 'inactive';
 
+      // ✅ CORRECTION: Pas de multiplication pour total_points et available_points
       await prisma.user.upsert({
         where: { legacy_id: u.id },
         update: {
           firstname: u.firstname, lastname: u.lastname,
           xp: u.xp || 0, level: Math.floor((u.xp||0)/100)+1,
           next_level_xp: (Math.floor((u.xp||0)/100)+1)*100,
-          total_points: Math.round((u.total_mark || 0) * 100),
-          available_points: Math.round((u.total_mark || 0) * 100),
+          total_points: Math.round(u.total_mark || 0),  // ✅ Sans * 100
+          available_points: Math.round(u.total_mark || 0),  // ✅ Sans * 100
           status: st, country_id: countryId, parent_user_id: parentUserId,
           referral_code: u.referral_code,
         },
@@ -311,8 +313,8 @@ async function migrateUsers() {
           password_hash: 'MIGRATED_PASSWORD',
           xp: u.xp || 0, level: Math.floor((u.xp||0)/100)+1,
           next_level_xp: (Math.floor((u.xp||0)/100)+1)*100,
-          total_points: Math.round((u.total_mark || 0) * 100),
-          available_points: Math.round((u.total_mark || 0) * 100),
+          total_points: Math.round(u.total_mark || 0),  // ✅ Sans * 100
+          available_points: Math.round(u.total_mark || 0),  // ✅ Sans * 100
           country_id: countryId, parent_user_id: parentUserId,
           referral_code: u.referral_code, status: st,
           email_verified: u.status !== 9,
@@ -357,7 +359,7 @@ async function migrateSurveys() {
              s.max_participant, s.start_date, s.end_date, s.is_open,
              s.theme_id
       FROM survey s
-      WHERE s.etat = 1 AND s.is_surveyjs = 1 AND s.definition IS NOT NULL
+      WHERE s.is_surveyjs = 1 AND s.definition IS NOT NULL
       ORDER BY s.created_at ASC
     `);
     console.log(`   📊 ${rows.length} sondages`);
@@ -383,6 +385,7 @@ async function migrateSurveys() {
       if (!s.is_open) status = 'paused';
       else if (s.end_date && new Date(s.end_date) < new Date()) status = 'completed';
 
+      // ✅ CORRECTION: Pas de multiplication pour xp_reward et points_reward
       await prisma.survey.upsert({
         where: { legacy_id: s.id },
         update: {
@@ -393,8 +396,8 @@ async function migrateSurveys() {
           legacy_id: s.id, title: s.name, description: s.description || '',
           definition, category_id: categoryId,
           max_participants: s.max_participant || 1000,
-          xp_reward: Math.round((s.mark || 0) * 10),
-          points_reward: Math.round((s.mark || 0) * 100),
+          xp_reward: Math.round(s.mark || 0),  // ✅ Sans * 10
+          points_reward: Math.round(s.mark || 0),  // ✅ Sans * 100
           status,
           published_at: s.start_date ? new Date(s.start_date) : new Date(s.created_at),
           expires_at: s.end_date ? new Date(s.end_date) : null,
@@ -417,11 +420,11 @@ async function migrateUserSurveys() {
   try {
     const [rows] = await cnx.execute(`
       SELECT us.id, us.user_id, us.survey_id, us.is_participated,
-             us.response_json, us.start_time, us.completed_at, us.finished_at,
+             us.response_json, us.start_time, us.finished_at,
              us.total_time_spent, us.survey_mark, us.created_at, us.updated_at,
              us.verification_state
       FROM user_survey us
-      INNER JOIN survey s ON us.survey_id = s.id
+             INNER JOIN survey s ON us.survey_id = s.id
       WHERE us.etat = 1 AND s.is_surveyjs = 1
       ORDER BY us.created_at ASC
     `);
@@ -448,6 +451,7 @@ async function migrateUserSurveys() {
         completionPercent = 50;
       }
 
+      // ✅ CORRECTION: Pas de multiplication pour xp_awarded et points_awarded
       await prisma.userSurvey.upsert({
         where: { legacy_id: r.id },
         update: {
@@ -457,13 +461,13 @@ async function migrateUserSurveys() {
           legacy_id: r.id, user_id: user.id, survey_id: survey.id,
           status, response_data: responseData, completion_percent: completionPercent,
           started_at: r.start_time ? new Date(r.start_time) : new Date(r.created_at),
-          completed_at: (r.completed_at || r.finished_at) ? new Date(r.completed_at || r.finished_at) : null,
+          completed_at: r.finished_at ? new Date(r.finished_at) : null,
           duration_seconds: r.total_time_spent ? Math.round(r.total_time_spent * 60) : null,
           is_valid: isValid,
           quality_score: status === 'completed' ? (isValid ? 1.0 : 0.5) : null,
           validation_notes: !isValid ? 'Migré avec état rejeté' : null,
-          xp_awarded: Math.round((r.survey_mark || 0) * 10),
-          points_awarded: Math.round((r.survey_mark || 0) * 100),
+          xp_awarded: Math.round(r.survey_mark || 0),  // ✅ Sans * 10
+          points_awarded: Math.round(r.survey_mark || 0),  // ✅ Sans * 100
         }
       });
 
@@ -512,15 +516,15 @@ async function migrateSurveyAnalyses() {
   } finally { await cnx.end(); }
 }
 
-// ------------------------ Étape 5 : Gamification (NOUVEAU) ------------------------
+// ------------------------ Étape 5 : Gamification ------------------------
 async function migrateBadges() {
   console.log('🏆 Badges...');
   const cnx = await connectMySQL();
   try {
     const [rows] = await cnx.execute(`
-      SELECT id, name, description, image, actions, xp_required, 
+      SELECT id, name, description, image, actions, xp_required,
              created_at, updated_at, icon
-      FROM badge 
+      FROM badge
       ORDER BY xp_required ASC
     `);
 
@@ -624,7 +628,7 @@ async function migrateUserBadges() {
   } finally { await cnx.end(); }
 }
 
-// ------------------------ Étape 6 : Social (CORRIGÉ) ------------------------
+// ------------------------ Étape 6 : Social ------------------------
 async function migrateCommentsAll() {
   console.log('💬 Commentaires (analyses + sondages)...');
   const cnx = await connectMySQL();
@@ -634,9 +638,9 @@ async function migrateCommentsAll() {
       SELECT c.id, c.survey_analysis_id, c.message, c.id_user_create,
              c.created_at, c.updated_at, c.like_count, c.parent_id
       FROM comment c
-      WHERE c.etat = 1 
+      WHERE c.etat = 1
         AND c.survey_analysis_id IS NOT NULL
-        AND c.message IS NOT NULL 
+        AND c.message IS NOT NULL
         AND c.message <> ''
       ORDER BY c.created_at ASC
     `);
@@ -660,7 +664,7 @@ async function migrateCommentsAll() {
       await prisma.comment.create({
         data: {
           legacy_id: c.id, user_id: user.id, content: c.message.trim(),
-          target_type: 'survey_analysis',  // ✅ Pour les analyses
+          target_type: 'survey_analysis',
           target_id: analysis.id,
           parent_id, depth: parent_id ? 1 : 0,
           is_approved: true, is_flagged: false,
@@ -677,10 +681,10 @@ async function migrateCommentsAll() {
       SELECT c.id, c.user_survey_id, c.parent_id, c.message, c.like_count,
              c.created_at, c.updated_at, c.id_user_create, us.survey_id AS mysql_survey_id
       FROM comment c
-      INNER JOIN user_survey us ON us.id = c.user_survey_id
-      WHERE c.etat = 1 
+             INNER JOIN user_survey us ON us.id = c.user_survey_id
+      WHERE c.etat = 1
         AND c.user_survey_id IS NOT NULL
-        AND c.message IS NOT NULL 
+        AND c.message IS NOT NULL
         AND c.message <> ''
       ORDER BY c.created_at ASC
     `);
@@ -704,7 +708,7 @@ async function migrateCommentsAll() {
       await prisma.comment.create({
         data: {
           legacy_id: c.id, user_id: user.id, content: c.message.trim(),
-          target_type: 'survey',  // ✅ Pour les sondages
+          target_type: 'survey',
           target_id: survey.id,
           parent_id, depth: parent_id ? 1 : 0,
           is_approved: true, is_flagged: false,
@@ -728,7 +732,7 @@ async function migrateLikesAll() {
     const [aLikes] = await cnx.execute(`
       SELECT la.id, la.user_id, la.analysis_id, la.created_at
       FROM liked_analyses la
-      INNER JOIN survey_analysis sa ON la.analysis_id = sa.id
+             INNER JOIN survey_analysis sa ON la.analysis_id = sa.id
       ORDER BY la.created_at ASC
     `);
     console.log(`   🧠 ${aLikes.length} likes (analyses)`);
@@ -747,7 +751,7 @@ async function migrateLikesAll() {
       await prisma.like.create({
         data: {
           user_id: user.id,
-          target_type: 'survey_analysis',  // ✅ Pour les analyses
+          target_type: 'survey_analysis',
           target_id: analysis.id,
           created_at: new Date(l.created_at)
         }
@@ -759,7 +763,7 @@ async function migrateLikesAll() {
     const [sLikes] = await cnx.execute(`
       SELECT us.id, us.user_id, us.survey_id, us.created_at
       FROM user_survey us
-      INNER JOIN survey s ON s.id = us.survey_id
+             INNER JOIN survey s ON s.id = us.survey_id
       WHERE us.etat = 1 AND s.is_surveyjs = 1 AND COALESCE(us.liked,0) = 1
       ORDER BY us.created_at ASC
     `);
@@ -779,7 +783,7 @@ async function migrateLikesAll() {
       await prisma.like.create({
         data: {
           user_id: user.id,
-          target_type: 'survey',  // ✅ Pour les sondages
+          target_type: 'survey',
           target_id: survey.id,
           created_at: new Date(l.created_at)
         }
@@ -840,7 +844,7 @@ async function migrateParticipants() {
     const [rows] = await cnx.execute(`
       SELECT id, group_id, lastname, firstname, phone, mobile_money_actor_id,
              email, country_id, created_at, updated_at
-      FROM participant 
+      FROM participant
       WHERE etat = 1
       ORDER BY created_at ASC
     `);
