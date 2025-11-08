@@ -47,25 +47,50 @@ export class AuthService {
 
   /**
    * Connexion utilisateur avec vérifications de sécurité avancées
+   * ✅ Recherche insensible à la casse pour les emails
+   * ✅ Support téléphone normalisé
+   * ✅ Logs détaillés pour le debug
    */
   async login(loginDto: LoginDto, request: Request): Promise<AuthResponseDto> {
     const { login, password } = loginDto;
+
+    // ================================================================
+    // LOGS DE DEBUG
+    // ================================================================
+    console.log('==========================================');
+    console.log('🔍 LOGIN ATTEMPT');
+    console.log('Login:', login);
+    console.log('Password length:', password.length);
+    console.log('==========================================');
 
     // Infos client (IP, UA…)
     const clientInfo = this.extractClientInfo(request);
 
     // Email ou Phone
     const isEmail = this.isValidEmail(login);
-    const searchCriteria = isEmail
-      ? { email: login }
-      : { phone: this.normalizePhone(login) };
+    console.log('🔍 IS EMAIL:', isEmail);
+
+    // ================================================================
+    // ✅ CORRECTION : Recherche insensible à la casse
+    // ================================================================
+    const whereClause = isEmail
+      ? {
+        email: {
+          equals: login,
+          mode: 'insensitive' as const, // ← Recherche insensible à la casse !
+        },
+        status: { not: 'deleted' as const },
+      }
+      : {
+        phone: this.normalizePhone(login),
+        status: { not: 'deleted' as const },
+      };
+
+    console.log('🔍 WHERE CLAUSE:', JSON.stringify(whereClause, null, 2));
 
     // Récup user + role/permissions
     const user = await this.prisma.user.findFirst({
-      where: {
-        ...searchCriteria,
-        status: { not: 'deleted' },
-      },
+      where: whereClause,
       include: {
         country: { select: { id: true, name: true, code: true } },
         role: {
@@ -83,6 +108,24 @@ export class AuthService {
       },
     });
 
+    // ================================================================
+    // LOGS USER FOUND
+    // ================================================================
+    if (user) {
+      console.log('✅ USER FOUND:', {
+        id: user.id,
+        email: user.email,
+        firstname: user.firstname,
+        lastname: user.lastname,
+        status: user.status,
+        account_locked_until: user.account_locked_until,
+        failed_login_attempts: user.failed_login_attempts,
+        hash_preview: user.password_hash?.substring(0, 20) + '...'
+      });
+    } else {
+      console.log('❌ USER NOT FOUND');
+    }
+
     if (!user) {
       await this.securityService.logEvent({
         user_id: undefined,
@@ -94,6 +137,10 @@ export class AuthService {
       });
       throw new UnauthorizedException('Identifiants incorrects');
     }
+
+    // ================================================================
+    // VÉRIFICATIONS DE SÉCURITÉ
+    // ================================================================
 
     // Compte verrouillé ?
     if (user.account_locked_until && new Date() < user.account_locked_until) {
@@ -113,24 +160,37 @@ export class AuthService {
       );
     }
 
+    // Compte suspendu/banni ?
     if (['suspended', 'banned'].includes(user.status)) {
       throw new UnauthorizedException(
         `Compte ${user.status}. Contactez l'administration.`,
       );
     }
+
+    // Compte inactif ?
     if (user.status === 'inactive') {
       throw new UnauthorizedException(
         "Compte inactif. Vérifiez votre email pour l'activer.",
       );
     }
 
-    // ✅ Vérification password via PasswordAdapterService
+    // ================================================================
+    // VÉRIFICATION DU MOT DE PASSE
+    // ================================================================
+    console.log('🔍 CHECKING PASSWORD...');
+    console.log('Password provided length:', password.length);
+    console.log('Hash in DB:', user.password_hash?.substring(0, 30) + '...');
+
     const isPasswordValid = await this.passwordAdapter.compare(
       password,
       user.password_hash,
     );
 
+    console.log('🔍 PASSWORD VALID:', isPasswordValid);
+
     if (!isPasswordValid) {
+      console.log('❌ PASSWORD INVALID - Incrementing failed attempts');
+
       // échec: incrémente le compteur
       const updatedUser = await this.prisma.user.update({
         where: { id: user.id },
@@ -172,14 +232,20 @@ export class AuthService {
       throw new UnauthorizedException('Identifiants incorrects');
     }
 
-    // 🔁 Upgrade auto du hash si legacy ($2y$, cost trop faible, etc.)
+    console.log('✅ PASSWORD VALID - Login successful');
+
+    // ================================================================
+    // UPGRADE AUTO DU HASH SI LEGACY
+    // ================================================================
     await this.passwordAdapter.upgradeIfNeeded(
       user.id,
       user.password_hash,
       password,
     );
 
-    // Reset tentatives + déverrouillage
+    // ================================================================
+    // RESET TENTATIVES + DÉVERROUILLAGE
+    // ================================================================
     await this.prisma.user.update({
       where: { id: user.id },
       data: {
@@ -189,7 +255,9 @@ export class AuthService {
       },
     });
 
-    // Créer session
+    // ================================================================
+    // CRÉER SESSION
+    // ================================================================
     const tokenId = uuidv4();
     await this.prisma.userSession.create({
       data: {
@@ -208,9 +276,14 @@ export class AuthService {
       },
     });
 
-    // Générer tokens
+    // ================================================================
+    // GÉNÉRER TOKENS
+    // ================================================================
     const tokens = await this.generateTokens(user, tokenId);
 
+    // ================================================================
+    // LOG SUCCESS
+    // ================================================================
     await this.securityService.logEvent({
       user_id: user.id,
       event_type: 'login_success',
@@ -224,6 +297,12 @@ export class AuthService {
       },
     });
 
+    console.log('✅ LOGIN COMPLETED SUCCESSFULLY');
+    console.log('==========================================');
+
+    // ================================================================
+    // RETOURNER LA RÉPONSE
+    // ================================================================
     return {
       message: 'Connexion réussie',
       user: {

@@ -56,6 +56,7 @@
     "@prisma/client": "6.12.0",
     "@types/ua-parser-js": "^0.7.39",
     "axios": "^1.12.2",
+    "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.2",
     "bull": "^4.16.5",
     "cache-manager": "^7.2.0",
