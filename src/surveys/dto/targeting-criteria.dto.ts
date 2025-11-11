@@ -1,5 +1,5 @@
 // ========================================================================================
-// src/surveys/dto/targeting-criteria.dto.ts - CORRIGÉ
+// src/surveys/dto/targeting-criteria.dto.ts - CORRIGÉ COMPLET
 // ========================================================================================
 
 import { IsOptional, IsObject, IsArray, IsString, IsNumber, IsInt, Min, Max } from 'class-validator';
@@ -8,22 +8,23 @@ import { Type } from 'class-transformer';
 
 class DemographicFiltersDto {
   @ApiPropertyOptional({
-    description: 'Codes pays autorisés',
-    example: ['SN', 'CI', 'ML']
+    description: 'IDs des pays autorisés',
+    example: [1, 2, 3]
   })
   @IsOptional()
   @IsArray()
-  @IsString({ each: true })
-  countries?: string[];
+  @IsInt({ each: true })
+  @Type(() => Number)
+  countries?: number[];  // ✅ CORRIGÉ: number[] au lieu de string[]
 
   @ApiPropertyOptional({
     description: 'Genres autorisés',
-    example: ['M', 'F', 'other']
+    example: ['male', 'female']  // ✅ CORRIGÉ: male/female au lieu de M/F
   })
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  genders?: string[];  // ✅ Renommer de 'gender' en 'genders' pour cohérence
+  genders?: string[];
 
   @ApiPropertyOptional({
     description: 'Âge minimum',
@@ -65,7 +66,6 @@ class DemographicFiltersDto {
   @IsString({ each: true })
   education_levels?: string[];
 
-  // ✅ NOUVEAU: Régions (par ID)
   @ApiPropertyOptional({
     description: 'IDs des régions autorisées',
     example: [1, 2, 5]
@@ -76,7 +76,6 @@ class DemographicFiltersDto {
   @Type(() => Number)
   regions?: number[];
 
-  // ✅ NOUVEAU: Villes (par ID)
   @ApiPropertyOptional({
     description: 'IDs des villes autorisées',
     example: [1, 15, 23]
@@ -87,7 +86,6 @@ class DemographicFiltersDto {
   @Type(() => Number)
   city_ids?: number[];
 
-  // ✅ UN SEUL champ cities (texte libre pour compatibilité)
   @ApiPropertyOptional({
     description: 'Villes autorisées (texte libre - pour compatibilité)',
     example: ['Dakar', 'Abidjan', 'Bamako']
@@ -95,7 +93,60 @@ class DemographicFiltersDto {
   @IsOptional()
   @IsArray()
   @IsString({ each: true })
-  cities?: string[];  // ← Gardez SEULEMENT celui-ci
+  cities?: string[];
+}
+
+// ✅ NOUVEAU : Filtres comportementaux
+class BehavioralFiltersDto {
+  @ApiPropertyOptional({
+    description: 'Niveau minimum de l\'utilisateur',
+    example: 5
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  min_level?: number;
+
+  @ApiPropertyOptional({
+    description: 'Niveau maximum de l\'utilisateur',
+    example: 10
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  max_level?: number;
+}
+
+// ✅ NOUVEAU : Filtres d'exclusion
+class ExclusionFiltersDto {
+  @ApiPropertyOptional({
+    description: 'IDs des utilisateurs à exclure',
+    example: [42, 123, 456]
+  })
+  @IsOptional()
+  @IsArray()
+  @IsInt({ each: true })
+  @Type(() => Number)
+  exclude_user_ids?: number[];
+
+  @ApiPropertyOptional({
+    description: 'Exclure les participants précédents',
+    example: true
+  })
+  @IsOptional()
+  exclude_previous_participants?: boolean;
+
+  @ApiPropertyOptional({
+    description: 'Seuil de qualité minimum',
+    example: 0.7
+  })
+  @IsOptional()
+  @Type(() => Number)
+  @Min(0)
+  @Max(1)
+  exclude_quality_threshold?: number;
 }
 
 class PreviousResponseCondition {
@@ -142,6 +193,30 @@ export class TargetingCriteriaDto {
   @IsObject()
   @Type(() => DemographicFiltersDto)
   demographic_filters?: DemographicFiltersDto;
+
+  // ✅ AJOUT : Filtres comportementaux (NIVEAU)
+  @ApiPropertyOptional({
+    description: 'Filtres comportementaux (niveau utilisateur)',
+    type: BehavioralFiltersDto,
+    example: {
+      min_level: 5,
+      max_level: 10
+    }
+  })
+  @IsOptional()
+  @IsObject()
+  @Type(() => BehavioralFiltersDto)
+  behavioral_filters?: BehavioralFiltersDto;
+
+  // ✅ AJOUT : Filtres d'exclusion
+  @ApiPropertyOptional({
+    description: 'Filtres d\'exclusion',
+    type: ExclusionFiltersDto
+  })
+  @IsOptional()
+  @IsObject()
+  @Type(() => ExclusionFiltersDto)
+  exclusion_filters?: ExclusionFiltersDto;
 
   @ApiPropertyOptional({
     description: 'Conditions basées sur les réponses précédentes',

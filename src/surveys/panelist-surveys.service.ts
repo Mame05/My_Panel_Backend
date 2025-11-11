@@ -45,6 +45,7 @@ export class PanelistSurveysService {
         city: true,
         gender: true,
         birth_date: true,
+        level: true,  // ✅ AJOUTER CETTE LIGNE
         profession_id: true,
         profession: { select: { key: true } },
         education_level_id: true,
@@ -162,7 +163,7 @@ export class PanelistSurveysService {
             ON c2.target_type = 'survey'
            AND c2.target_id   = us.id
         )
-        SELECT 
+        SELECT
           s.id AS survey_id,
           COALESCE(COUNT(DISTINCT l.id), 0)::int  AS likes_count,
           COALESCE(COUNT(DISTINCT sc.id), 0)::int AS comments_count,
@@ -302,6 +303,7 @@ export class PanelistSurveysService {
           city: true,
           gender: true,
           birth_date: true,
+          level: true,  // ✅ AJOUTER CETTE LIGNE
           profession_id: true,
           profession: { select: { key: true } },
           education_level_id: true,
@@ -502,34 +504,59 @@ export class PanelistSurveysService {
     userAge: number | null
   ): boolean {
     if (!targetCriteria || Object.keys(targetCriteria).length === 0) return true;
-    const demo = targetCriteria.demographic_filters;
-    if (!demo) return true;
 
-    if (demo.countries?.length && user.country_id) {
-      if (!demo.countries.includes(user.country_id)) return false;
+    // ✅ FILTRES DÉMOGRAPHIQUES
+    const demo = targetCriteria.demographic_filters;
+    if (demo) {
+      if (demo.countries?.length && user.country_id) {
+        if (!demo.countries.includes(user.country_id)) return false;
+      }
+      if (demo.regions?.length && user.region_id) {
+        if (!demo.regions.includes(user.region_id)) return false;
+      }
+      if (demo.city_ids?.length && user.city_id) {
+        if (!demo.city_ids.includes(user.city_id)) return false;
+      }
+      if (demo.cities?.length && user.city) {
+        if (!demo.cities.includes(user.city)) return false;
+      }
+      if (demo.genders?.length && user.gender) {
+        if (!demo.genders.includes(user.gender)) return false;
+      }
+      if (userAge !== null) {
+        if (demo.age_min && userAge < demo.age_min) return false;
+        if (demo.age_max && userAge > demo.age_max) return false;
+      }
+      if (demo.professions?.length && user.profession?.key) {
+        if (!demo.professions.includes(user.profession.key)) return false;
+      }
+      if (demo.education_levels?.length && user.education_level?.key) {
+        if (!demo.education_levels.includes(user.education_level.key)) return false;
+      }
     }
-    if (demo.regions?.length && user.region_id) {
-      if (!demo.regions.includes(user.region_id)) return false;
+
+    // ✅ CORRECTION : behavioral_filters depuis targetCriteria
+    const behavioral = targetCriteria.behavioral_filters;  // ← CORRIGÉ !
+    if (behavioral) {
+      // Niveau minimum
+      if (behavioral.min_level !== undefined && behavioral.min_level !== null) {
+        if (user.level < behavioral.min_level) {
+          console.log(`❌ Panelist - Niveau trop bas:`, user.level, '<', behavioral.min_level);
+          return false;
+        }
+      }
+
+      // Niveau maximum
+      if (behavioral.max_level !== undefined && behavioral.max_level !== null) {
+        if (user.level > behavioral.max_level) {
+          console.log(`❌ Panelist - Niveau trop élevé:`, user.level, '>', behavioral.max_level);
+          return false;
+        }
+      }
+
+      console.log(`✅ Panelist - Niveau OK:`, user.level);
     }
-    if (demo.city_ids?.length && user.city_id) {
-      if (!demo.city_ids.includes(user.city_id)) return false;
-    }
-    if (demo.cities?.length && user.city) {
-      if (!demo.cities.includes(user.city)) return false;
-    }
-    if (demo.genders?.length && user.gender) {
-      if (!demo.genders.includes(user.gender)) return false;
-    }
-    if (userAge !== null) {
-      if (demo.age_min && userAge < demo.age_min) return false;
-      if (demo.age_max && userAge > demo.age_max) return false;
-    }
-    if (demo.professions?.length && user.profession?.key) {
-      if (!demo.professions.includes(user.profession.key)) return false;
-    }
-    if (demo.education_levels?.length && user.education_level?.key) {
-      if (!demo.education_levels.includes(user.education_level.key)) return false;
-    }
+
     return true;
   }
 

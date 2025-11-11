@@ -17,6 +17,8 @@ import { CategoriesService } from './services/categories.service';
 import { ProfessionsService } from './services/professions.service';
 import { EducationLevelsService } from './services/education-levels.service';
 import { PrismaModule } from '../../prisma/prisma.module';
+import { CitiesController } from './controllers/cities.controller';
+import { CitiesService } from './services/cities.service';
 
 @Module({
   imports: [PrismaModule],
@@ -25,21 +27,24 @@ import { PrismaModule } from '../../prisma/prisma.module';
     RegionsController,
     CategoriesController,
     ProfessionsController,
-    EducationLevelsController
+    EducationLevelsController,
+    CitiesController
   ],
   providers: [
     CountriesService,
     RegionsService,
     CategoriesService,
     ProfessionsService,
-    EducationLevelsService
+    EducationLevelsService,
+    CitiesService
   ],
   exports: [
     CountriesService,
     RegionsService,
     CategoriesService,
     ProfessionsService,
-    EducationLevelsService
+    EducationLevelsService,
+    CitiesService,
   ]
 })
 export class ReferenceDataModule {}

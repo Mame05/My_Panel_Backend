@@ -411,6 +411,26 @@ export class SurveysService {
       }
     }
 
+
+    // ✅ AJOUT : Filtres comportementaux (NIVEAU)
+    if (targetCriteria?.behavioral_filters) {
+      const filters = targetCriteria.behavioral_filters;
+
+      // Niveau minimum
+      if (filters.min_level !== undefined && filters.min_level !== null) {
+        if (user.level < filters.min_level) {
+          return false;
+        }
+      }
+
+      // Niveau maximum
+      if (filters.max_level !== undefined && filters.max_level !== null) {
+        if (user.level > filters.max_level) {
+          return false;
+        }
+      }
+    }
+
     // Vérifier les réponses précédentes
     if (targetCriteria?.previous_responses) {
       for (const condition of targetCriteria.previous_responses) {
@@ -1118,29 +1138,31 @@ export class SurveysService {
       if (targetCriteria?.demographic_filters) {
         const filters = targetCriteria.demographic_filters;
 
-        // Pays
+        // ✅ PAYS par ID
         if (filters.countries?.length) {
-          whereConditions.country = {
-            code: { in: filters.countries }
-          };
+          whereConditions.country_id = { in: filters.countries };
+          console.log('✅ Pays (IDs):', filters.countries);
         }
 
-        // ✅ Régions (par ID)
+        // ✅ RÉGIONS par ID
         if (filters.regions?.length) {
           whereConditions.region_id = { in: filters.regions };
+          console.log('✅ Régions (IDs):', filters.regions);
         }
 
-        // ✅ Villes (par ID)
+        // ✅ VILLES par ID
         if (filters.city_ids?.length) {
           whereConditions.city_id = { in: filters.city_ids };
+          console.log('✅ Villes (IDs):', filters.city_ids);
         }
 
-        // Genre
+        // GENRE
         if (filters.genders?.length) {
           whereConditions.gender = { in: filters.genders };
+          console.log('✅ Genre:', filters.genders);
         }
 
-        // Âge
+        // ÂGE
         if (filters.age_min || filters.age_max) {
           const today = new Date();
           if (filters.age_min) {
@@ -1162,30 +1184,58 @@ export class SurveysService {
               gte: minBirthDate
             };
           }
+          console.log('✅ Âge:', filters.age_min, '-', filters.age_max);
         }
 
-        // Professions (par clé)
+        // PROFESSIONS
         if (filters.professions?.length) {
           whereConditions.profession = {
             key: { in: filters.professions }
           };
+          console.log('✅ Professions:', filters.professions);
         }
 
-        // Niveaux d'éducation (par clé)
+        // ÉDUCATION
         if (filters.education_levels?.length) {
           whereConditions.education_level = {
             key: { in: filters.education_levels }
           };
+          console.log('✅ Éducation:', filters.education_levels);
         }
       }
+
+      // NIVEAU
+      if (targetCriteria?.behavioral_filters) {
+        const filters = targetCriteria.behavioral_filters;
+
+        if (filters.min_level !== undefined && filters.min_level !== null) {
+          whereConditions.level = {
+            ...(whereConditions.level || {}),
+            gte: filters.min_level
+          };
+        }
+
+        if (filters.max_level !== undefined && filters.max_level !== null) {
+          whereConditions.level = {
+            ...(whereConditions.level || {}),
+            lte: filters.max_level
+          };
+        }
+        console.log('✅ Niveau:', filters.min_level, '-', filters.max_level);
+      }
+
+      console.log('📋 WHERE:', JSON.stringify(whereConditions, null, 2));
 
       const count = await this.prisma.user.count({
         where: whereConditions
       });
 
+      console.log('✅ COUNT:', count, 'utilisateurs');
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
       return count;
     } catch (error) {
-      console.error('Erreur lors de l\'estimation de l\'audience:', error);
+      console.error('❌ ERREUR ESTIMATION:', error);
       return 0;
     }
   }
@@ -2266,9 +2316,9 @@ export class SurveysService {
       }),
       // Requête corrigée pour pendingValidation
       this.prisma.$queryRaw<{ count: BigInt }[]>`
-      SELECT COUNT(*) as count 
-      FROM user_surveys 
-      WHERE status = 'completed' 
+      SELECT COUNT(*) as count
+      FROM user_surveys
+      WHERE status = 'completed'
         AND is_valid IS NULL
         ${where.survey_id?.in ? Prisma.sql`AND survey_id IN (${Prisma.join(where.survey_id.in)})` : Prisma.sql``}
     `
