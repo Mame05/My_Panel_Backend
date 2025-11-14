@@ -6,6 +6,7 @@ import { CreateSurveyDto, UpdateSurveyDto, CreateSurveyResponseDto, SurveyFilter
 import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
+import { getPerformanceStatus, SurveyEnriched } from './dto/survey-enriched.dto';
 
 @Injectable()
 export class SurveysService {
@@ -51,7 +52,7 @@ export class SurveysService {
       page = 1,
       limit = 10,
       status,
-      category_id, // ✅ CORRIGÉ
+      category_id,
       created_by,
       search
     } = filterDto;
@@ -61,7 +62,7 @@ export class SurveysService {
     const where: any = {};
 
     if (status) where.status = status;
-    if (category_id) where.category_id = category_id; // ✅ CORRIGÉ
+    if (category_id) where.category_id = category_id;
     if (created_by) where.created_by = created_by;
     if (search) {
       where.OR = [
@@ -77,7 +78,7 @@ export class SurveysService {
         take: limit,
         orderBy: { created_at: 'desc' },
         include: {
-          category: true, // ✅ Inclure la relation
+          category: true,
           creator: {
             select: {
               id: true,
@@ -96,9 +97,10 @@ export class SurveysService {
       this.prisma.survey.count({ where })
     ]);
 
-    // Enrichir chaque sondage avec les vraies stats
+    // ✅ CORRECTION : Enrichir chaque sondage avec les vraies stats
     const enrichedSurveys = await Promise.all(
       surveys.map(async (survey) => {
+        // Compter les participations par statut
         const [completedCount, inProgressCount, abandonedCount] = await Promise.all([
           this.prisma.userSurvey.count({
             where: {
@@ -120,11 +122,17 @@ export class SurveysService {
           })
         ]);
 
+        // ✅ current_participants = TOTAL des participations (completed + in_progress + abandoned)
+        // Cette valeur représente le nombre total de personnes qui ont démarré le sondage
         const totalParticipants = survey._count.user_surveys;
+
+        // ✅ completion_rate = taux de complétion (completed / total)
+        // Représente le pourcentage de personnes qui ont terminé parmi celles qui ont commencé
         const completionRate = totalParticipants > 0
           ? completedCount / totalParticipants
           : 0;
 
+        // Compter les interactions sociales
         const [likeCount, commentCount] = await Promise.all([
           this.prisma.like.count({
             where: {
@@ -142,13 +150,21 @@ export class SurveysService {
 
         return {
           ...survey,
+          // ✅ CORRECTION : current_participants = TOTAL (démarrés)
           current_participants: totalParticipants,
+
+          // ✅ Les compteurs détaillés
           completed_participants: completedCount,
           in_progress_participants: inProgressCount,
           abandoned_participants: abandonedCount,
+
+          // ✅ Taux de complétion (completed / total démarrés)
           completion_rate: completionRate,
+
+          // Interactions sociales
           like_count: likeCount,
           comment_count: commentCount,
+
           _count: {
             ...survey._count,
             user_surveys: totalParticipants,
@@ -174,7 +190,7 @@ export class SurveysService {
     const survey = await this.prisma.survey.findUnique({
       where: { id },
       include: {
-        category: true, // ✅ Inclure la relation
+        category: true,
         creator: {
           select: {
             id: true,
@@ -195,14 +211,15 @@ export class SurveysService {
       throw new NotFoundException(`Survey #${id} not found`);
     }
 
-    // Récupérer les stats détaillées
+    // Récupérer les stats détaillées par statut
     const participantStats = await this.prisma.userSurvey.groupBy({
       by: ['status'],
       where: { survey_id: id },
-      orderBy: { status: 'asc' }, // ✅ CORRIGÉ: orderBy requis
+      orderBy: { status: 'asc' },
       _count: true
     });
 
+    // Récupérer les stats sociales
     const socialStats = await this.prisma.$transaction([
       this.prisma.like.count({
         where: {
@@ -224,6 +241,7 @@ export class SurveysService {
       })
     ]);
 
+    // Métriques de qualité
     const qualityMetrics = await this.prisma.userSurvey.aggregate({
       where: {
         survey_id: id,
@@ -236,6 +254,7 @@ export class SurveysService {
       _count: true
     });
 
+    // Construire l'objet stats
     const stats = {
       completed: 0,
       in_progress: 0,
@@ -246,24 +265,40 @@ export class SurveysService {
       stats[stat.status] = stat._count;
     });
 
+    // ✅ current_participants = TOTAL (démarrés)
+    const totalParticipants = survey._count.user_surveys;
+
+    // ✅ completion_rate = completed / total démarrés
+    const completionRate = totalParticipants > 0
+      ? stats.completed / totalParticipants
+      : 0;
+
     return {
       ...survey,
-      current_participants: survey._count.user_surveys,
+      // ✅ CORRECTION : current_participants = TOTAL (démarrés)
+      current_participants: totalParticipants,
+
+      // ✅ Compteurs détaillés
       completed_participants: stats.completed,
       in_progress_participants: stats.in_progress,
       abandoned_participants: stats.abandoned,
-      completion_rate: survey._count.user_surveys > 0
-        ? stats.completed / survey._count.user_surveys
-        : 0,
+
+      // ✅ Taux de complétion
+      completion_rate: completionRate,
+
+      // Métriques de qualité
       avg_duration: qualityMetrics._avg.duration_seconds
         ? Math.round(qualityMetrics._avg.duration_seconds / 60)
         : survey.estimated_duration,
       avg_quality_score: qualityMetrics._avg.quality_score || 0,
+
+      // Stats sociales
       like_count: socialStats[0],
       comment_count: socialStats[1],
       share_count: socialStats[2],
+
       _count: {
-        user_surveys: survey._count.user_surveys,
+        user_surveys: totalParticipants,
         likes: socialStats[0],
         comments: socialStats[1],
         shares: socialStats[2]
@@ -557,13 +592,14 @@ export class SurveysService {
         }
       });
 
-      // Incrémenter le compteur de participants
-      await this.prisma.survey.update({
-        where: { id: surveyId },
-        data: {
-          current_participants: { increment: 1 }
-        }
-      });
+      // ❌ SUPPRIMER COMPLÈTEMENT CE BLOC
+      // NE PAS incrémenter current_participants ici car il sera calculé dynamiquement
+      // await this.prisma.survey.update({
+      //   where: { id: surveyId },
+      //   data: {
+      //     current_participants: { increment: 1 }
+      //   }
+      // });
     }
 
     return existingResponse;
@@ -617,9 +653,21 @@ export class SurveysService {
       }
     });
 
+    // ❌ SUPPRIMER COMPLÈTEMENT CE BLOC
+    // NE PAS incrémenter current_participants manuellement
+    // La valeur sera calculée dynamiquement via _count.user_surveys dans findAll() et findOne()
+    // if (userSurvey.status !== 'completed') {
+    //   await this.prisma.survey.update({
+    //     where: { id: surveyId },
+    //     data: {
+    //       current_participants: { increment: 1 }
+    //     }
+    //   });
+    // }
+
     // Attribuer les récompenses à l'utilisateur avec XpTransaction
     await Promise.all([
-      // XP Transaction (selon votre schéma)
+      // XP Transaction
       this.prisma.xpTransaction.create({
         data: {
           user_id: userId,
@@ -647,7 +695,7 @@ export class SurveysService {
       })
     ]);
 
-    // Vérifier et attribuer les badges (basé sur votre table Badge)
+    // Vérifier et attribuer les badges
     await this.checkAndAwardBadges(userId);
 
     return {
@@ -1268,6 +1316,19 @@ export class SurveysService {
         this.prisma.userSurvey.count({ where: { status: 'abandoned' } })
       ]);
 
+      // ✅ CORRECTION FINALE : Supprimer le filtre points_awarded
+      // Prisma ignore automatiquement les null dans _sum
+      const totalPointsDistributed = await this.prisma.userSurvey.aggregate({
+        where: {
+          status: 'completed'
+          // ✅ Pas besoin de filtrer points_awarded
+          // Prisma ignore les null automatiquement dans _sum
+        },
+        _sum: {
+          points_awarded: true
+        }
+      });
+
       const surveysWithStats = await this.prisma.survey.findMany({
         include: {
           _count: {
@@ -1297,7 +1358,6 @@ export class SurveysService {
         ? completionRates.reduce((sum, rate) => sum + rate, 0) / completionRates.length
         : 0;
 
-      // ✅ CORRIGÉ: groupBy pour status avec orderBy
       const statusStats = await this.prisma.survey.groupBy({
         by: ['status'],
         orderBy: { status: 'asc' },
@@ -1316,7 +1376,6 @@ export class SurveysService {
         byStatus[stat.status] = stat._count;
       });
 
-      // ✅ CORRIGÉ: groupBy avec category_id
       const categoryStats = await this.prisma.survey.groupBy({
         by: ['category_id'],
         where: { category_id: { not: null } },
@@ -1324,7 +1383,6 @@ export class SurveysService {
         _count: true
       });
 
-      // Récupérer les noms des catégories
       const categoryIds = categoryStats
         .map(stat => stat.category_id)
         .filter(Boolean) as number[];
@@ -1392,7 +1450,9 @@ export class SurveysService {
           surveys_created_month: surveysMonth,
           responses_today: responsesToday,
           responses_week: responsesWeek
-        }
+        },
+        // ✅ Utiliser optional chaining et nullish coalescing
+        total_points_distributed: totalPointsDistributed._sum?.points_awarded ?? 0
       };
     } catch (error) {
       console.error('Erreur lors de la récupération des statistiques:', error);
@@ -1400,26 +1460,6 @@ export class SurveysService {
     }
   }
 
-  async syncParticipantsCounts(): Promise<void> {
-    console.log('🔄 Début de la synchronisation des compteurs de participants...');
-
-    const surveys = await this.prisma.survey.findMany({
-      select: { id: true }
-    });
-
-    for (const survey of surveys) {
-      const actualCount = await this.prisma.userSurvey.count({
-        where: { survey_id: survey.id }
-      });
-
-      await this.prisma.survey.update({
-        where: { id: survey.id },
-        data: { current_participants: actualCount }
-      });
-    }
-
-    console.log('✅ Synchronisation terminée pour', surveys.length, 'sondages');
-  }
 
   // ========================================================================================
   // 🎯 MÉTHODES UTILITAIRES PRIVÉES (Corrigées)
@@ -2660,6 +2700,338 @@ export class SurveysService {
     return {
       message: 'Image supprimée avec succès',
     };
+  }
+
+
+
+
+
+
+  /**
+   * 📊 Enrichir un sondage avec toutes les métriques calculées
+   */
+  async enrichSurveyData(survey: any): Promise<SurveyEnriched> {
+    try {
+      // ───────────────────────────────────────────────────────
+      // 1️⃣ ESTIMER L'AUDIENCE ÉLIGIBLE
+      // ───────────────────────────────────────────────────────
+      let estimatedEligible = survey.max_participants;
+
+      if (survey.target_criteria && Object.keys(survey.target_criteria).length > 0) {
+        try {
+          estimatedEligible = await this.estimateTargetAudience(survey.target_criteria);
+          estimatedEligible = Math.min(estimatedEligible, survey.max_participants);
+        } catch (error) {
+          console.error(`⚠️ Erreur estimation pour survey #${survey.id}:`, error);
+        }
+      }
+
+      if (estimatedEligible === 0 && !survey.target_criteria) {
+        estimatedEligible = await this.prisma.user.count({
+          where: { status: 'active' }
+        });
+      }
+
+      // ───────────────────────────────────────────────────────
+      // 2️⃣ CALCULER LES MÉTRIQUES DE PARTICIPATION
+      // ───────────────────────────────────────────────────────
+
+      // ✅ CORRECTION 1 : current_participants = TOTAL des participations (démarrés)
+      const currentParticipants = survey.current_participants || 0;
+
+      // ✅ CORRECTION 2 : completed_participants = Complétés uniquement
+      const completedParticipants = survey.completed_participants || 0;
+
+      // ✅ CORRECTION 3 : Taux de participation basé sur les COMPLÉTÉS / éligibles
+      const participationRate = estimatedEligible > 0
+        ? (completedParticipants / estimatedEligible) * 100
+        : 0;
+
+      const targetingEffectiveness = participationRate;
+
+      // ✅ CORRECTION 4 : Taux de complétion = completed / total démarrés
+      const completionRate = currentParticipants > 0
+        ? (completedParticipants / currentParticipants) * 100
+        : 0;
+
+      // ───────────────────────────────────────────────────────
+      // 3️⃣ CALCULER LES MÉTRIQUES BUDGÉTAIRES
+      // ───────────────────────────────────────────────────────
+      const pointsReward = survey.points_reward || 0;
+
+      // ✅ CORRECTION 5 : Budget basé sur les COMPLÉTÉS (seuls récompensés)
+      const budgetSpent = completedParticipants * pointsReward;
+      const budgetRealisticMax = estimatedEligible * pointsReward;
+      const budgetTechnicalMax = survey.max_participants * pointsReward;
+
+      const budgetUsageRate = budgetRealisticMax > 0
+        ? (budgetSpent / budgetRealisticMax) * 100
+        : 0;
+
+      const budgetEfficiency = budgetSpent > 0
+        ? completedParticipants / budgetSpent
+        : 0;
+
+      // ───────────────────────────────────────────────────────
+      // 4️⃣ CALCULER LES INDICATEURS DE SANTÉ
+      // ───────────────────────────────────────────────────────
+      const needsBoost = participationRate < 20 && survey.status === 'active';
+      const isOnTrack = participationRate >= 50 || survey.status !== 'active';
+
+      // ───────────────────────────────────────────────────────
+      // 5️⃣ ESTIMER LE TEMPS POUR ATTEINDRE L'OBJECTIF
+      // ───────────────────────────────────────────────────────
+      let daysToTarget: number | null = null;
+      let participantsPerDay = 0;
+
+      if (survey.status === 'active' && completedParticipants > 0) {
+        const daysSinceCreation = this.getDaysSinceDate(survey.created_at);
+
+        if (daysSinceCreation > 0) {
+          // ✅ CORRECTION 6 : Basé sur les complétés
+          participantsPerDay = completedParticipants / daysSinceCreation;
+
+          if (participantsPerDay > 0) {
+            const remaining = estimatedEligible - completedParticipants;
+            daysToTarget = remaining > 0 ? Math.ceil(remaining / participantsPerDay) : 0;
+          }
+        }
+      }
+
+      // ───────────────────────────────────────────────────────
+      // 6️⃣ CALCULER LE TAUX D'ABANDON
+      // ───────────────────────────────────────────────────────
+      const abandonedCount = survey.abandoned_participants || 0;
+
+      const abandonmentRate = currentParticipants > 0
+        ? (abandonedCount / currentParticipants) * 100
+        : 0;
+
+      // ───────────────────────────────────────────────────────
+      // 7️⃣ CALCULER LE SCORE DE SANTÉ GLOBAL
+      // ───────────────────────────────────────────────────────
+      const avgQualityScore = survey.avg_quality_score || 0;
+
+      const healthScore = Math.round(
+        participationRate * 0.4 +              // 40% basé sur participation (completed/eligible)
+        completionRate * 0.3 +                 // 30% basé sur complétion (completed/started)
+        avgQualityScore * 100 * 0.2 +          // 20% basé sur qualité
+        (100 - abandonmentRate) * 0.1          // 10% basé sur non-abandon
+      );
+
+      const performanceStatus = getPerformanceStatus(
+        participationRate,
+        completionRate / 100,
+        avgQualityScore
+      );
+
+      // ───────────────────────────────────────────────────────
+      // 8️⃣ ASSEMBLER LE RÉSULTAT ENRICHI
+      // ───────────────────────────────────────────────────────
+      const enriched: SurveyEnriched = {
+        ...survey,
+
+        // Participants
+        estimated_eligible_count: estimatedEligible,
+        participation_rate: Math.round(participationRate * 10) / 10,
+        completion_rate: Math.round(completionRate * 10) / 10,
+        is_on_track: isOnTrack,
+        needs_boost: needsBoost,
+
+        // Budget
+        budget_spent: budgetSpent,
+        budget_realistic_max: budgetRealisticMax,
+        budget_technical_max: budgetTechnicalMax,
+        budget_usage_rate: Math.round(budgetUsageRate * 10) / 10,
+        budget_efficiency: Math.round(budgetEfficiency * 100) / 100,
+
+        // Performance
+        targeting_effectiveness: Math.round(targetingEffectiveness * 10) / 10,
+        days_to_target: daysToTarget,
+        participants_per_day: Math.round(participantsPerDay * 10) / 10,
+
+        // Métriques additionnelles
+        abandonment_rate: Math.round(abandonmentRate * 10) / 10,
+        health_score: healthScore,
+        performance_status: performanceStatus
+      };
+
+      return enriched;
+
+    } catch (error) {
+      console.error('❌ Erreur lors de l\'enrichissement du sondage:', error);
+
+      return {
+        ...survey,
+        estimated_eligible_count: survey.max_participants,
+        participation_rate: 0,
+        completion_rate: 0,
+        is_on_track: false,
+        needs_boost: false,
+        budget_spent: 0,
+        budget_realistic_max: survey.max_participants * (survey.points_reward || 0),
+        budget_technical_max: survey.max_participants * (survey.points_reward || 0),
+        budget_usage_rate: 0,
+        budget_efficiency: 0,
+        targeting_effectiveness: 0,
+        days_to_target: null,
+        participants_per_day: 0,
+        abandonment_rate: 0,
+        health_score: 0,
+        performance_status: 'critical' as const
+      };
+    }
+  }
+
+
+// ════════════════════════════════════════════════════════════
+// 🔧 MÉTHODES HELPER PRIVÉES
+// ════════════════════════════════════════════════════════════
+
+  /**
+   * Calculer le nombre de jours depuis une date
+   */
+  private getDaysSinceDate(date: Date | string): number {
+    const targetDate = new Date(date);
+    const now = new Date();
+    const diffMs = now.getTime() - targetDate.getTime();
+    const diffDays = diffMs / (1000 * 60 * 60 * 24);
+    return Math.max(1, Math.floor(diffDays)); // Minimum 1 jour
+  }
+
+
+  /**
+   * 📋 Obtenir tous les sondages enrichis (pour la liste)
+   */
+  async getAllSurveysEnriched(filterDto: SurveyFilterDto): Promise<any> {
+    try {
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+      console.log('📊 Chargement sondages enrichis...');
+
+      // 1. Charger les sondages normalement
+      const response = await this.findAll(filterDto);
+
+      console.log(`✅ ${response.data.length} sondages chargés`);
+      console.log('🔄 Enrichissement en cours...');
+
+      // 2. Enrichir chaque sondage
+      const enrichedSurveys = await Promise.all(
+        response.data.map(async (survey) => {
+          return await this.enrichSurveyData(survey);
+        })
+      );
+
+      console.log('✅ Enrichissement terminé');
+
+      // 3. Calculer les statistiques globales
+      const summary = this.calculateSummary(enrichedSurveys);
+
+      console.log('📊 Résumé:', summary);
+      console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+      return {
+        data: enrichedSurveys,
+        pagination: response.pagination,
+        summary
+      };
+
+    } catch (error) {
+      console.error('❌ Erreur getAllSurveysEnriched:', error);
+      throw error;
+    }
+  }
+
+
+  /**
+   * 📊 Calculer les statistiques globales
+   */
+  private calculateSummary(surveys: SurveyEnriched[]): any {
+    const total = surveys.length;
+
+    if (total === 0) {
+      return {
+        total_surveys: 0,
+        total_participants: 0,
+        total_eligible: 0,
+        total_budget_spent: 0,
+        total_budget_realistic: 0,
+        avg_participation_rate: 0,
+        surveys_needing_boost: 0
+      };
+    }
+
+    const totalParticipants = surveys.reduce((sum, s) => sum + s.current_participants, 0);
+    const totalEligible = surveys.reduce((sum, s) => sum + s.estimated_eligible_count, 0);
+    const totalBudgetSpent = surveys.reduce((sum, s) => sum + s.budget_spent, 0);
+    const totalBudgetRealistic = surveys.reduce((sum, s) => sum + s.budget_realistic_max, 0);
+    const avgParticipationRate = surveys.reduce((sum, s) => sum + s.participation_rate, 0) / total;
+    const surveysNeedingBoost = surveys.filter(s => s.needs_boost).length;
+
+    return {
+      total_surveys: total,
+      total_participants: totalParticipants,
+      total_eligible: totalEligible,
+      total_budget_spent: totalBudgetSpent,
+      total_budget_realistic: totalBudgetRealistic,
+      avg_participation_rate: Math.round(avgParticipationRate * 10) / 10,
+      surveys_needing_boost: surveysNeedingBoost
+    };
+  }
+
+
+// ════════════════════════════════════════════════════════════
+// 🔥 VERSION OPTIMISÉE AVEC CACHE (OPTIONNEL)
+// ════════════════════════════════════════════════════════════
+
+  /**
+   * 📊 Version avec cache Redis (pour production)
+   * À implémenter plus tard si nécessaire
+   */
+  async enrichSurveyDataWithCache(survey: any): Promise<SurveyEnriched> {
+    const cacheKey = `survey_enriched:${survey.id}`;
+    const cacheTTL = 900; // 15 minutes
+
+    // Essayer de récupérer du cache
+    // const cached = await this.redis.get(cacheKey);
+    // if (cached) {
+    //   return JSON.parse(cached);
+    // }
+
+    // Sinon, calculer et mettre en cache
+    const enriched = await this.enrichSurveyData(survey);
+
+    // await this.redis.setex(cacheKey, cacheTTL, JSON.stringify(enriched));
+
+    return enriched;
+  }
+
+
+
+
+  /**
+   * ✅ Méthode de synchronisation pour recalculer current_participants
+   * À exécuter UNE FOIS après déploiement pour synchroniser la DB
+   */
+  async syncParticipantsCounts(): Promise<void> {
+    console.log('🔄 Début de la synchronisation des compteurs de participants...');
+
+    const surveys = await this.prisma.survey.findMany({
+      select: { id: true }
+    });
+
+    for (const survey of surveys) {
+      // ✅ Compter TOUTES les participations (completed + in_progress + abandoned)
+      const actualCount = await this.prisma.userSurvey.count({
+        where: { survey_id: survey.id }
+      });
+
+      await this.prisma.survey.update({
+        where: { id: survey.id },
+        data: { current_participants: actualCount }
+      });
+    }
+
+    console.log('✅ Synchronisation terminée pour', surveys.length, 'sondages');
   }
 
 
