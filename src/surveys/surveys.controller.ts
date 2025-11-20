@@ -42,6 +42,9 @@ import {
   SurveyStatus
 } from './dto';
 
+
+import { CrossExportService } from './services/cross-export.service';
+import { CrossExportDto } from './dto/cross-export.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RBACGuard } from '../guards/rbac.guard';
 import { RequirePermissions } from '../auth/decorators/permissions.decorator';
@@ -50,16 +53,95 @@ import { ParseBoolPipe } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiBody } from '@nestjs/swagger';
 
+
 @ApiTags('📋 Surveys Management')
 @Controller('surveys')
 @UseGuards(JwtAuthGuard)
 @ApiBearerAuth()
 export class SurveysController {
-  constructor(private readonly surveysService: SurveysService) {}
+
+  constructor(private readonly surveysService: SurveysService,
+              private readonly crossExportService: CrossExportService) {}
 
   // ════════════════════════════════════════════════════════════
   // 🎯 ROUTES FIXES - TOUJOURS EN PREMIER
   // ════════════════════════════════════════════════════════════
+
+
+  /**
+   * POST /surveys/cross-export/analyze
+   * Analyser les sondages pour l'export croisé
+   */
+  @Post('cross-export/analyze')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('analytics', ['read'])
+  @ApiOperation({
+    summary: 'Analyser les sondages pour export croisé',
+    description: 'Détecte les questions communes et analyse les segments disponibles'
+  })
+  async analyzeCrossExport(
+    @Body('survey_ids') surveyIds: number[]
+  ) {
+    if (!surveyIds || surveyIds.length < 2) {
+      throw new BadRequestException('Au moins 2 sondages requis');
+    }
+
+    return this.crossExportService.analyzeCrossExport(surveyIds);
+  }
+
+  /**
+   * POST /surveys/cross-export/preview
+   * Prévisualiser l'export croisé
+   */
+  @Post('cross-export/preview')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('analytics', ['read'])
+  @ApiOperation({
+    summary: 'Prévisualiser l\'export croisé',
+    description: 'Génère un aperçu des données qui seront exportées'
+  })
+  async previewCrossExport(
+    @Body(ValidationPipe) dto: CrossExportDto
+  ) {
+    return this.crossExportService.previewCrossExport(dto);
+  }
+
+  /**
+   * POST /surveys/cross-export/generate
+   * Générer l'export croisé
+   */
+  @Post('cross-export/generate')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('analytics', ['export'])
+  @ApiOperation({
+    summary: 'Générer l\'export croisé',
+    description: 'Génère le fichier d\'export selon la configuration'
+  })
+  async generateCrossExport(
+    @Body(ValidationPipe) dto: CrossExportDto
+  ) {
+    const result = await this.crossExportService.generateCrossExport(dto);
+
+    // Si fichier généré, retourner l'URL de téléchargement
+    if (result.file_url) {
+      return {
+        success: true,
+        message: 'Export généré avec succès',
+        download_url: result.file_url,
+        file_name: result.file_name,
+        file_size: result.file_size,
+        metadata: result.metadata
+      };
+    }
+
+    // Si données JSON, les retourner directement
+    return {
+      success: true,
+      data: result.data,
+      metadata: result.metadata
+    };
+  }
+
 
   /**
    * ✅ ORDRE 1 : /surveys/enriched (ROUTE FIXE)
