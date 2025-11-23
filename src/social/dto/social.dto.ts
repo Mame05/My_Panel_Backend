@@ -222,6 +222,9 @@ export class SocialStatsDto {
   userComments: number;
 
   @ApiProperty()
+  uniqueContributors: number;
+
+  @ApiProperty()
   userLikes: number;
 
   @ApiProperty()

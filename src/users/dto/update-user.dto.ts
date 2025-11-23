@@ -1,4 +1,6 @@
-import { IsOptional, IsString, IsEmail, IsPhoneNumber, IsDateString, IsEnum, IsInt, Min, Max, Length } from 'class-validator';
+// src/users/dto/update-user.dto.ts (backend)
+
+import { IsOptional, IsString, IsEmail, IsDateString, IsEnum, IsInt, Min, Length } from 'class-validator';
 import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class UpdateUserDto {
@@ -25,7 +27,7 @@ export class UpdateUserDto {
     example: 'jean.dupont@example.com'
   })
   @IsOptional()
-  @IsEmail({}, { message: 'L\'adresse email doit être valide' }) // ✅ VALIDATION EMAIL STRICTE
+  @IsEmail({}, { message: 'L\'adresse email doit être valide' })
   email?: string;
 
   @ApiPropertyOptional({
@@ -61,4 +63,24 @@ export class UpdateUserDto {
   @IsInt()
   @Min(1)
   countryId?: number;
+
+  // ✅ AJOUT : Région
+  @ApiPropertyOptional({
+    description: 'ID de la région',
+    example: 1
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  regionId?: number;
+
+  // ✅ AJOUT : Ville
+  @ApiPropertyOptional({
+    description: 'ID de la ville',
+    example: 1
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  cityId?: number;
 }

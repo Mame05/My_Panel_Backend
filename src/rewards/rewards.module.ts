@@ -20,9 +20,10 @@ import { XpController } from './xp.controller';
 import { BadgesController } from './badges.controller';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { RewardsService } from './services/rewards.service';
+import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 
 @Module({
-  imports: [PrismaModule],
+  imports: [PrismaModule,  CloudinaryModule,],
   controllers: [
     RewardsController,
     XpController,

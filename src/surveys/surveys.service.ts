@@ -7,6 +7,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import { Prisma } from '@prisma/client';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { getPerformanceStatus, SurveyEnriched } from './dto/survey-enriched.dto';
+import * as ExcelJS from 'exceljs';
 
 @Injectable()
 export class SurveysService {
@@ -3033,6 +3034,435 @@ export class SurveysService {
 
     console.log('✅ Synchronisation terminée pour', surveys.length, 'sondages');
   }
+
+
+
+
+
+
+
+
+
+
+  /**
+   * 📊 Exporter les réponses d'un sondage en Excel (format professionnel)
+   * - Uniquement les réponses COMPLÈTES
+   * - Labels des questions (pas les IDs techniques)
+   * - Formatage propre
+   */
+  async exportSurveyResponsesExcel(surveyId: number): Promise<Buffer> {
+    // 1. Récupérer le sondage avec sa définition
+    const survey = await this.prisma.survey.findUnique({
+      where: { id: surveyId },
+      select: {
+        id: true,
+        title: true,
+        definition: true,
+        points_reward: true,
+        xp_reward: true
+      }
+    });
+
+    if (!survey) {
+      throw new NotFoundException(`Survey #${surveyId} not found`);
+    }
+
+    // 2. Récupérer UNIQUEMENT les réponses COMPLÈTES
+    const responses = await this.prisma.userSurvey.findMany({
+      where: {
+        survey_id: surveyId,
+        status: 'completed'  // ✅ UNIQUEMENT LES COMPLÈTES
+      },
+      include: {
+        user: {
+          select: {
+            id: true,
+            firstname: true,
+            lastname: true,
+            email: true,
+            phone: true,
+            gender: true,
+            birth_date: true,
+            country: { select: { name: true, code: true } },
+            region: { select: { name: true } },
+            city_ref: { select: { name: true } },
+            city: true,
+            profession: { select: { name: true } },
+            education_level: { select: { name: true } }
+          }
+        }
+      },
+      orderBy: { completed_at: 'desc' }
+    });
+
+    // 3. Extraire les questions depuis la définition SurveyJS
+    const questions = this.extractQuestionsFromDefinition(survey.definition);
+
+    // 4. Créer le workbook Excel
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Afrik Survey';
+    workbook.created = new Date();
+
+    // ═══════════════════════════════════════════════════════════
+    // FEUILLE 1: RÉPONSES DÉTAILLÉES
+    // ═══════════════════════════════════════════════════════════
+    const worksheet = workbook.addWorksheet('Réponses', {
+      properties: { tabColor: { argb: 'F97316' } }
+    });
+
+    // Construire les en-têtes
+    const headers = [
+      { header: 'ID', key: 'id', width: 8 },
+      { header: 'Participant', key: 'participant', width: 25 },
+      { header: 'Email', key: 'email', width: 30 },
+      { header: 'Téléphone', key: 'phone', width: 15 },
+      { header: 'Genre', key: 'gender', width: 10 },
+      { header: 'Âge', key: 'age', width: 8 },
+      { header: 'Pays', key: 'country', width: 15 },
+      { header: 'Région', key: 'region', width: 15 },
+      { header: 'Ville', key: 'city', width: 15 },
+      { header: 'Profession', key: 'profession', width: 20 },
+      { header: 'Niveau d\'études', key: 'education', width: 20 },
+      { header: 'Date soumission', key: 'completed_at', width: 18 },
+      { header: 'Durée (min)', key: 'duration', width: 12 },
+      { header: 'Score qualité (%)', key: 'quality', width: 15 },
+      { header: 'Points gagnés', key: 'points', width: 12 },
+      { header: 'XP gagnés', key: 'xp', width: 10 }
+    ];
+
+    // Ajouter les colonnes pour chaque question
+    questions.forEach((q, index) => {
+      headers.push({
+        header: `Q${index + 1}: ${q.title}`,
+        key: `q_${q.name}`,
+        width: Math.min(50, Math.max(20, q.title.length + 5))
+      });
+    });
+
+    worksheet.columns = headers;
+
+    // Styliser l'en-tête
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'F97316' }  // Orange Afrik Survey
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    headerRow.height = 30;
+
+    // Ajouter les données
+    responses.forEach((response, rowIndex) => {
+      const responseData = response.response_data as Record<string, any> || {};
+      const user = response.user;
+
+      // Calculer l'âge
+      let age: number | null = null;
+      if (user?.birth_date) {
+        const birthDate = new Date(user.birth_date);
+        const today = new Date();
+        age = today.getFullYear() - birthDate.getFullYear();
+        const monthDiff = today.getMonth() - birthDate.getMonth();
+        if (monthDiff < 0 || (monthDiff === 0 && today.getDate() < birthDate.getDate())) {
+          age--;
+        }
+      }
+
+      // Construire la ligne de données
+      const rowData: Record<string, any> = {
+        id: response.id,
+        participant: user ? `${user.firstname || ''} ${user.lastname || ''}`.trim() : 'Anonyme',
+        email: user?.email || '',
+        phone: user?.phone || '',
+        gender: this.formatGender(user?.gender),
+        age: age,
+        country: user?.country?.name || '',
+        region: user?.region?.name || '',
+        city: user?.city_ref?.name || user?.city || '',
+        profession: user?.profession?.name || '',
+        education: user?.education_level?.name || '',
+        completed_at: response.completed_at,
+        duration: response.duration_seconds ? Math.round(response.duration_seconds / 60) : null,
+        quality: response.quality_score ? Math.round(response.quality_score * 100) : null,
+        points: response.points_awarded || survey.points_reward,
+        xp: response.xp_awarded || survey.xp_reward
+      };
+
+      // Ajouter les réponses aux questions
+      questions.forEach(q => {
+        const value = responseData[q.name];
+        rowData[`q_${q.name}`] = this.formatResponseValue(value, q.type);
+      });
+
+      const row = worksheet.addRow(rowData);
+
+      // Alterner les couleurs de fond
+      if (rowIndex % 2 === 1) {
+        row.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF7ED' }  // Orange très clair
+        };
+      }
+
+      // Formater la date
+      const dateCell = row.getCell('completed_at');
+      if (dateCell.value) {
+        dateCell.numFmt = 'DD/MM/YYYY HH:mm';
+      }
+    });
+
+    // Figer la première ligne (en-têtes)
+    worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+
+    // Ajouter des filtres automatiques
+    worksheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: headers.length }
+    };
+
+    // ═══════════════════════════════════════════════════════════
+    // FEUILLE 2: RÉSUMÉ / STATISTIQUES
+    // ═══════════════════════════════════════════════════════════
+    const summarySheet = workbook.addWorksheet('Résumé', {
+      properties: { tabColor: { argb: '10B981' } }
+    });
+
+    // Titre
+    summarySheet.mergeCells('A1:D1');
+    const titleCell = summarySheet.getCell('A1');
+    titleCell.value = `📊 Résumé - ${survey.title}`;
+    titleCell.font = { size: 16, bold: true, color: { argb: 'F97316' } };
+    titleCell.alignment = { horizontal: 'center' };
+
+    // Date d'export
+    summarySheet.getCell('A3').value = 'Date d\'export:';
+    summarySheet.getCell('B3').value = new Date();
+    summarySheet.getCell('B3').numFmt = 'DD/MM/YYYY HH:mm';
+
+    // Statistiques
+    const stats = [
+      ['Total réponses complètes', responses.length],
+      ['Durée moyenne (min)', this.calculateAverage(responses, 'duration_seconds') / 60],
+      ['Score qualité moyen (%)', this.calculateAverage(responses, 'quality_score') * 100],
+      ['Points distribués', responses.reduce((sum, r) => sum + (r.points_awarded || 0), 0)],
+      ['XP distribués', responses.reduce((sum, r) => sum + (r.xp_awarded || 0), 0)]
+    ];
+
+    let currentRow = 5;
+    stats.forEach(([label, value]) => {
+      summarySheet.getCell(`A${currentRow}`).value = label;
+      summarySheet.getCell(`A${currentRow}`).font = { bold: true };
+      summarySheet.getCell(`B${currentRow}`).value = typeof value === 'number' ? Math.round(value * 10) / 10 : value;
+      currentRow++;
+    });
+
+    // Styliser les colonnes du résumé
+    summarySheet.getColumn('A').width = 30;
+    summarySheet.getColumn('B').width = 20;
+
+    // ═══════════════════════════════════════════════════════════
+    // FEUILLE 3: RÉPARTITION PAR QUESTION (optionnel)
+    // ═══════════════════════════════════════════════════════════
+    if (questions.length > 0) {
+      const questionsSheet = workbook.addWorksheet('Analyse par question', {
+        properties: { tabColor: { argb: '3B82F6' } }
+      });
+
+      let qRow = 1;
+
+      questions.forEach((question, qIndex) => {
+        // Titre de la question
+        questionsSheet.mergeCells(`A${qRow}:D${qRow}`);
+        const qTitleCell = questionsSheet.getCell(`A${qRow}`);
+        qTitleCell.value = `Q${qIndex + 1}: ${question.title}`;
+        qTitleCell.font = { bold: true, size: 12, color: { argb: 'FFFFFF' } };
+        qTitleCell.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'F97316' }
+        };
+        qRow++;
+
+        // Compter les réponses pour cette question
+        const responseCounts = this.countResponses(responses, question.name);
+
+        // En-têtes
+        questionsSheet.getCell(`A${qRow}`).value = 'Réponse';
+        questionsSheet.getCell(`B${qRow}`).value = 'Nombre';
+        questionsSheet.getCell(`C${qRow}`).value = 'Pourcentage';
+        questionsSheet.getRow(qRow).font = { bold: true };
+        qRow++;
+
+        // Données
+        Object.entries(responseCounts)
+          .sort((a, b) => b[1] - a[1])
+          .forEach(([answer, count]) => {
+            questionsSheet.getCell(`A${qRow}`).value = answer || '(Non répondu)';
+            questionsSheet.getCell(`B${qRow}`).value = count;
+            questionsSheet.getCell(`C${qRow}`).value = responses.length > 0
+              ? `${Math.round((count / responses.length) * 100)}%`
+              : '0%';
+            qRow++;
+          });
+
+        qRow += 2; // Espace entre les questions
+      });
+
+      questionsSheet.getColumn('A').width = 40;
+      questionsSheet.getColumn('B').width = 15;
+      questionsSheet.getColumn('C').width = 15;
+    }
+
+    // Générer le buffer
+    const buffer = await workbook.xlsx.writeBuffer();
+    return buffer as Buffer;
+  }
+
+// ═══════════════════════════════════════════════════════════
+// MÉTHODES HELPER POUR L'EXPORT
+// ═══════════════════════════════════════════════════════════
+
+  /**
+   * Extraire les questions depuis la définition SurveyJS
+   */
+  private extractQuestionsFromDefinition(definition: any): Array<{
+    name: string;
+    title: string;
+    type: string;
+    choices?: any[];
+  }> {
+    const questions: Array<{ name: string; title: string; type: string; choices?: any[] }> = [];
+
+    if (!definition) return questions;
+
+    // Parcourir les pages
+    const pages = definition.pages || [];
+
+    pages.forEach((page: any) => {
+      const elements = page.elements || [];
+
+      elements.forEach((element: any) => {
+        if (element.type === 'panel') {
+          // Parcourir les éléments du panel
+          const panelElements = element.elements || [];
+          panelElements.forEach((panelElement: any) => {
+            this.extractQuestion(panelElement, questions);
+          });
+        } else {
+          this.extractQuestion(element, questions);
+        }
+      });
+    });
+
+    return questions;
+  }
+
+  /**
+   * Extraire une question individuelle
+   */
+  private extractQuestion(
+    element: any,
+    questions: Array<{ name: string; title: string; type: string; choices?: any[] }>
+  ): void {
+    // Ignorer les éléments HTML, images, etc.
+    const ignoredTypes = ['html', 'image', 'expression', 'signaturepad'];
+    if (ignoredTypes.includes(element.type)) return;
+
+    questions.push({
+      name: element.name,
+      title: element.title || element.name,
+      type: element.type,
+      choices: element.choices || element.items || []
+    });
+  }
+
+  /**
+   * Formater une valeur de réponse pour l'export
+   */
+  private formatResponseValue(value: any, questionType: string): string {
+    if (value === null || value === undefined) return '';
+
+    // Array (choix multiples, ranking, etc.)
+    if (Array.isArray(value)) {
+      return value.map(v => this.formatSingleValue(v)).join(', ');
+    }
+
+    // Objet (matrix, etc.)
+    if (typeof value === 'object') {
+      return Object.entries(value)
+        .map(([key, val]) => `${key}: ${this.formatSingleValue(val)}`)
+        .join(' | ');
+    }
+
+    return this.formatSingleValue(value);
+  }
+
+  /**
+   * Formater une valeur simple
+   */
+  private formatSingleValue(value: any): string {
+    if (value === null || value === undefined) return '';
+    if (typeof value === 'boolean') return value ? 'Oui' : 'Non';
+    return String(value);
+  }
+
+  /**
+   * Formater le genre
+   */
+  private formatGender(gender: string | null | undefined): string {
+    if (!gender) return '';
+    const genderMap: Record<string, string> = {
+      'M': 'Homme',
+      'F': 'Femme',
+      'male': 'Homme',
+      'female': 'Femme',
+      'other': 'Autre'
+    };
+    return genderMap[gender] || gender;
+  }
+
+  /**
+   * Calculer la moyenne d'un champ
+   */
+  private calculateAverage(responses: any[], field: string): number {
+    const values = responses
+      .map(r => r[field])
+      .filter(v => v !== null && v !== undefined);
+
+    if (values.length === 0) return 0;
+    return values.reduce((sum, v) => sum + v, 0) / values.length;
+  }
+
+  /**
+   * Compter les réponses pour une question
+   */
+  private countResponses(responses: any[], questionName: string): Record<string, number> {
+    const counts: Record<string, number> = {};
+
+    responses.forEach(response => {
+      const data = response.response_data as Record<string, any> || {};
+      let value = data[questionName];
+
+      // Normaliser la valeur
+      if (Array.isArray(value)) {
+        value.forEach(v => {
+          const key = String(v);
+          counts[key] = (counts[key] || 0) + 1;
+        });
+      } else if (value !== null && value !== undefined) {
+        const key = String(value);
+        counts[key] = (counts[key] || 0) + 1;
+      } else {
+        counts['(Non répondu)'] = (counts['(Non répondu)'] || 0) + 1;
+      }
+    });
+
+    return counts;
+  }
+
+
 
 
 

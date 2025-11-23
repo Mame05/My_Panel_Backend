@@ -28,6 +28,31 @@ export class SocialController {
     private readonly socialFeedService: SocialFeedService,
   ) {}
 
+
+
+  @Get('stats/realtime')
+  @ApiOperation({
+    summary: 'Statistiques temps réel',
+    description: 'Récupérer les statistiques en temps réel pour le dashboard admin'
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'Statistiques temps réel'
+  })
+  async getRealtimeStats(): Promise<{
+    activeSessions: number;
+    commentsToday: number;
+    likesToday: number;
+    pendingModeration: number;
+    flaggedComments: number;
+    recentActivity: any[];
+  }> {
+    return this.socialAnalyticsService.getRealtimeStats();
+  }
+
+
+
+
   /**
    * ✅ Helper pour extraire l'ID utilisateur
    */

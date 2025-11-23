@@ -41,6 +41,24 @@ import { TargetType } from '../enums/social.enums';
 export class CommentsController {
   constructor(private readonly commentsService: CommentsService) {}
 
+
+
+  @Delete('admin/bulk')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Supprimer plusieurs commentaires (Admin)',
+    description: 'Supprimer plusieurs commentaires en une seule opération'
+  })
+  @ApiResponse({ status: 200, description: 'Commentaires supprimés' })
+  async deleteCommentsBulk(
+    @Body() body: { ids: number[] },
+  ): Promise<{ deleted: number; failed: number }> {
+    return this.commentsService.deleteCommentsBulk(body.ids);
+  }
+
+
+
   @Post()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
@@ -180,6 +198,28 @@ export class CommentsController {
     console.log('getUserCommentStats - extracted userId:', userId);
     return this.commentsService.getUserCommentStats(userId);
   }
+
+
+
+
+  @Delete('admin/:id')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Supprimer un commentaire (Admin)',
+    description: 'Supprimer un commentaire en tant qu\'administrateur'
+  })
+  @ApiParam({ name: 'id', description: 'ID du commentaire' })
+  @ApiResponse({ status: 204, description: 'Commentaire supprimé' })
+  @ApiResponse({ status: 404, description: 'Commentaire introuvable' })
+  async deleteCommentAdmin(
+    @Param('id', ParseIntPipe) commentId: number,
+  ): Promise<void> {
+    return this.commentsService.deleteCommentAdmin(commentId);
+  }
+
+
+
 
 
 }

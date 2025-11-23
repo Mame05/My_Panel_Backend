@@ -12,7 +12,7 @@ import {
   ParseIntPipe,
   HttpCode,
   HttpStatus,
-  ValidationPipe,
+  ValidationPipe, BadRequestException, UseInterceptors, UploadedFile,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -21,7 +21,7 @@ import {
   ApiBearerAuth,
   ApiQuery,
   ApiParam,
-  ApiBody,
+  ApiBody, ApiConsumes,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
@@ -33,13 +33,16 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { RBACGuard, RequirePermissions } from '../guards/rbac.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 
+import { FileInterceptor } from '@nestjs/platform-express';
+import { CloudinaryService } from '../cloudinary/cloudinary.service';
+
 
 @ApiTags('Badges System')
 @ApiBearerAuth()
 @Controller('rewards/badges')
 @UseGuards(JwtAuthGuard)
 export class BadgesController {
-  constructor(private readonly badgesService: BadgesService, private readonly prisma: PrismaService) {}
+  constructor(private readonly badgesService: BadgesService, private readonly prisma: PrismaService,  private readonly cloudinaryService: CloudinaryService) {}
 
   /**
    * 🏆 Badges utilisateur
@@ -603,5 +606,142 @@ export class BadgesController {
     };
   }
 
+
+
+  /**
+   * 📸 Upload image de badge (Admin)
+   */
+  @Post('admin/:id/image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('rewards', ['update'])
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiConsumes('multipart/form-data')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Upload image badge (Admin)',
+    description: 'Upload une image personnalisée pour un badge'
+  })
+  @ApiParam({ name: 'id', description: 'ID du badge' })
+  @ApiResponse({ status: 200, description: 'Image uploadée avec succès' })
+  async uploadBadgeImage(
+    @Param('id', ParseIntPipe) id: number,
+    @UploadedFile() file: Express.Multer.File,
+  ) {
+    if (!file) {
+      throw new BadRequestException('Aucun fichier fourni');
+    }
+
+    // Vérifier que le badge existe
+    const badge = await this.prisma.badge.findUnique({
+      where: { id },
+      select: { id: true, name: true, image_url: true }
+    });
+
+    if (!badge) {
+      throw new BadRequestException(`Badge #${id} non trouvé`);
+    }
+
+    // Supprimer l'ancienne image si elle existe (extraire public_id de l'URL)
+    if (badge.image_url && badge.image_url.includes('cloudinary')) {
+      try {
+        // Extraire le public_id de l'URL Cloudinary
+        const urlParts = badge.image_url.split('/');
+        const publicIdWithExt = urlParts.slice(-2).join('/'); // folder/filename
+        const publicId = publicIdWithExt.replace(/\.[^/.]+$/, ''); // Remove extension
+        await this.cloudinaryService.deleteFile(publicId);
+      } catch (error) {
+        console.warn('Erreur suppression ancienne image badge:', error);
+      }
+    }
+
+    // Upload vers Cloudinary
+    const options = {
+      folder: 'afrik-survey/badges',
+      public_id: `badge-${id}-${Date.now()}`,
+      resource_type: 'image' as const,
+      transformation: [
+        { width: 256, height: 256, crop: 'fill' },
+        { quality: 'auto', fetch_format: 'auto' },
+      ],
+    };
+
+    const result = await this.cloudinaryService.uploadFile(file, options);
+
+    // Mettre à jour le badge
+    const updatedBadge = await this.prisma.badge.update({
+      where: { id },
+      data: {
+        image_url: result.url,
+        updated_at: new Date()
+      }
+    });
+
+    return {
+      message: 'Image uploadée avec succès',
+      badge: {
+        id: updatedBadge.id,
+        name: updatedBadge.name,
+        image_url: updatedBadge.image_url
+      },
+      imageUrls: {
+        thumbnail: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 64, height: 64, crop: 'fill' }
+        ),
+        small: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 128, height: 128, crop: 'fill' }
+        ),
+        medium: this.cloudinaryService.getTransformedUrl(
+          result.publicId,
+          { width: 256, height: 256, crop: 'fill' }
+        ),
+      }
+    };
+  }
+
+  /**
+   * 🗑️ Supprimer image badge (Admin)
+   */
+  @Delete('admin/:id/image')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('rewards', ['update'])
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Supprimer image badge (Admin)',
+    description: 'Supprime l\'image personnalisée d\'un badge'
+  })
+  @ApiParam({ name: 'id', description: 'ID du badge' })
+  async deleteBadgeImage(@Param('id', ParseIntPipe) id: number) {
+    const badge = await this.prisma.badge.findUnique({
+      where: { id },
+      select: { id: true, image_url: true }
+    });
+
+    if (!badge) {
+      throw new BadRequestException(`Badge #${id} non trouvé`);
+    }
+
+    if (badge.image_url && badge.image_url.includes('cloudinary')) {
+      try {
+        const urlParts = badge.image_url.split('/');
+        const publicIdWithExt = urlParts.slice(-2).join('/');
+        const publicId = publicIdWithExt.replace(/\.[^/.]+$/, '');
+        await this.cloudinaryService.deleteFile(publicId);
+      } catch (error) {
+        console.warn('Erreur suppression image:', error);
+      }
+    }
+
+    await this.prisma.badge.update({
+      where: { id },
+      data: {
+        image_url: null,
+        updated_at: new Date()
+      }
+    });
+
+    return { message: 'Image supprimée avec succès' };
+  }
 
 }

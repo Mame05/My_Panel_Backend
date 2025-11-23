@@ -20,7 +20,7 @@ import {
   BadRequestException,
   UseInterceptors,
   UploadedFile,
-  NotFoundException,
+  NotFoundException, Res,
 } from '@nestjs/common';
 import {
   ApiTags,
@@ -41,6 +41,9 @@ import {
   ShareDto,
   SurveyStatus
 } from './dto';
+
+import { Response } from 'express';
+
 
 
 import { CrossExportService } from './services/cross-export.service';
@@ -923,4 +926,102 @@ export class SurveysController {
     }
     return this.surveysService.deleteQuestionImage(publicId);
   }
+
+
+
+
+
+  /**
+   * GET /surveys/:id/export-responses
+   * Export Excel professionnel des réponses complètes
+   */
+  @Get(':id/export-responses')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('surveys', ['read'])
+  @ApiOperation({
+    summary: 'Exporter les réponses en Excel',
+    description: 'Export professionnel des réponses complètes uniquement avec labels des questions'
+  })
+  @ApiParam({ name: 'id', type: 'number', description: 'ID du sondage' })
+  @ApiQuery({
+    name: 'format',
+    enum: ['xlsx', 'csv', 'json'],
+    required: false,
+    description: 'Format d\'export (défaut: xlsx)'
+  })
+  async exportResponses(
+    @Param('id', ParseIntPipe) surveyId: number,
+    @Query('format') format: 'xlsx' | 'csv' | 'json' = 'xlsx',
+    @Res() res: Response
+  ) {
+    try {
+      // Récupérer le sondage pour le nom du fichier
+      const survey = await this.surveysService.findOne(surveyId);
+
+      // Générer le nom de fichier
+      const sanitizedTitle = survey.title
+        .replace(/[^a-zA-Z0-9àâäéèêëïîôùûüç\s-]/g, '')
+        .replace(/\s+/g, '_')
+        .substring(0, 50);
+
+      const timestamp = new Date().toISOString().split('T')[0];
+      const filename = `${sanitizedTitle}_reponses_${timestamp}`;
+
+      if (format === 'xlsx') {
+        // Export Excel
+        const buffer = await this.surveysService.exportSurveyResponsesExcel(surveyId);
+
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="${filename}.xlsx"`
+        );
+        res.setHeader('Content-Length', buffer.length);
+
+        return res.send(buffer);
+
+      } else if (format === 'csv') {
+        // Export CSV
+        const data = await this.surveysService.exportSurveyData(surveyId, 'csv');
+
+        const csvContent = [
+          data.headers.join(','),
+          ...data.data.map((row: any[]) =>
+            row.map(cell => {
+              const cellStr = String(cell ?? '');
+              if (cellStr.includes(',') || cellStr.includes('"') || cellStr.includes('\n')) {
+                return `"${cellStr.replace(/"/g, '""')}"`;
+              }
+              return cellStr;
+            }).join(',')
+          )
+        ].join('\n');
+
+        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}.csv"`);
+
+        return res.send('\ufeff' + csvContent);
+
+      } else {
+        // Export JSON
+        const data = await this.surveysService.exportSurveyData(surveyId, 'json');
+
+        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}.json"`);
+
+        return res.json(data);
+      }
+
+    } catch (error) {
+      console.error('❌ Erreur export:', error);
+      throw new BadRequestException('Erreur lors de l\'export des données');
+    }
+  }
+
+
+
+
 }

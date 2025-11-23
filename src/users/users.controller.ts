@@ -15,7 +15,8 @@ import {
   HttpStatus,
   NotFoundException,
   ConflictException,
-  BadRequestException
+  BadRequestException,
+  Res
 } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBearerAuth, ApiParam, ApiQuery } from '@nestjs/swagger';
 import { UsersService } from './users.service';
@@ -37,6 +38,8 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiBody } from '@nestjs/swagger';
 
+import { Response } from 'express';
+import { CreateUserDto } from './dto/create-user.dto';
 
 
 @ApiTags('👥 Users Management')
@@ -45,6 +48,85 @@ import { ApiConsumes, ApiBody } from '@nestjs/swagger';
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
+
+
+  /**
+   * 👤 CRÉER UN UTILISATEUR (Admin)
+   */
+  @Post()
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['create'])
+  @ApiOperation({
+    summary: 'Créer un utilisateur',
+    description: 'Permet à un admin de créer un nouvel utilisateur'
+  })
+  @ApiBody({ type: CreateUserDto })
+  @ApiResponse({ status: 201, description: 'Utilisateur créé avec succès' })
+  @ApiResponse({ status: 400, description: 'Données invalides' })
+  @ApiResponse({ status: 409, description: 'Email ou téléphone déjà utilisé' })
+  async createUser(
+    @Body() createDto: CreateUserDto,
+    @CurrentUser() admin: any
+  ) {
+    return this.usersService.createUser(createDto, admin.id);
+  }
+
+
+
+  @Get('export')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['read'])
+  @ApiOperation({
+    summary: 'Exporter les utilisateurs',
+    description: 'Exporte les utilisateurs filtrés en CSV ou Excel'
+  })
+  @ApiQuery({ name: 'format', required: false, enum: ['csv', 'xlsx'], description: 'Format (défaut: xlsx)' })
+  @ApiQuery({ name: 'status', required: false, description: 'Filtrer par statut' })
+  @ApiQuery({ name: 'search', required: false, description: 'Recherche' })
+  @ApiQuery({ name: 'role', required: false, description: 'Filtrer par rôle' })
+  @ApiQuery({ name: 'region', required: false, description: 'Filtrer par pays' })
+  async exportUsers(
+    @Res() res: Response,  // ✅ Mettre en PREMIER (requis)
+    @Query('format') format?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('role') role?: string,
+    @Query('region') region?: string
+  ) {
+    // Valider le format
+    const validFormat: 'csv' | 'xlsx' = (format === 'csv') ? 'csv' : 'xlsx';
+
+    // Construire les filtres
+    const filters = {
+      status: status || undefined,
+      search: search || undefined,
+      role: role || undefined,
+      region: region || undefined
+    };
+
+    console.log('📤 Export users with filters:', filters, 'format:', validFormat);
+
+    try {
+      const buffer = await this.usersService.exportUsers(filters, validFormat);
+
+      const timestamp = new Date().toISOString().split('T')[0];
+      const statusSuffix = status || 'tous';
+      const filename = `utilisateurs_${statusSuffix}_${timestamp}.${validFormat}`;
+
+      res.set({
+        'Content-Type': validFormat === 'xlsx'
+          ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+          : 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${filename}"`,
+        'Content-Length': buffer.length
+      });
+
+      res.send(buffer);
+    } catch (error) {
+      console.error('❌ Export error:', error);
+      throw error;
+    }
+  }
 
   /**
    * 👥 RÉCUPÉRER TOUS LES UTILISATEURS (Admin/Moderator seulement)
@@ -496,6 +578,45 @@ export class UsersController {
   async deleteUserAvatar(@Param('id', ParseIntPipe) id: number) {
     return this.usersService.deleteAvatar(id);
   }
+
+
+
+  /**
+   * 🔐 RÉINITIALISER MOT DE PASSE (Admin)
+   */
+  @Post(':id/reset-password')
+  @UseGuards(RBACGuard)
+  @RequirePermissions('users', ['update'])
+  @ApiOperation({
+    summary: 'Réinitialiser le mot de passe (Admin)',
+    description: 'Permet à un admin de réinitialiser le mot de passe d\'un utilisateur sans connaître l\'ancien'
+  })
+  @ApiParam({ name: 'id', type: Number, description: 'ID de l\'utilisateur' })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        new_password: {
+          type: 'string',
+          minLength: 8,
+          description: 'Nouveau mot de passe (minimum 8 caractères)'
+        }
+      },
+      required: ['new_password']
+    }
+  })
+  @ApiResponse({ status: 200, description: 'Mot de passe réinitialisé avec succès' })
+  @ApiResponse({ status: 400, description: 'Mot de passe invalide' })
+  @ApiResponse({ status: 404, description: 'Utilisateur non trouvé' })
+  async adminResetPassword(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { new_password: string },
+    @CurrentUser() admin: any
+  ) {
+    return this.usersService.adminResetPassword(id, body.new_password, admin.id);
+  }
+
+
 
 
 

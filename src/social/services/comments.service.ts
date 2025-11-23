@@ -524,4 +524,98 @@ export class CommentsService {
       this.logger.warn(`Error updating reply count for comment ${commentId}:`, error.message);
     }
   }
+
+
+
+
+
+
+  /**
+   * 🗑️ Supprimer un commentaire (Admin - sans vérification propriétaire)
+   */
+  async deleteCommentAdmin(commentId: number): Promise<void> {
+    try {
+      const comment = await this.prisma.comment.findUnique({
+        where: { id: commentId },
+        select: {
+          id: true,
+          target_type: true,
+          target_id: true,
+          parent_id: true,
+          reply_count: true
+        }
+      });
+
+      if (!comment) {
+        throw new NotFoundException('Commentaire introuvable');
+      }
+
+      // Supprimer les réponses d'abord si c'est un commentaire parent
+      if (comment.reply_count > 0) {
+        await this.prisma.comment.deleteMany({
+          where: { parent_id: commentId }
+        });
+      }
+
+      // Supprimer les likes associés
+      await this.prisma.like.deleteMany({
+        where: {
+          target_type: 'comment',
+          target_id: commentId
+        }
+      });
+
+      // Supprimer le commentaire
+      await this.prisma.comment.delete({
+        where: { id: commentId }
+      });
+
+      // Mettre à jour le compteur sur la cible
+      const targetType = Object.keys(TARGET_TYPE_MAPPING).find(
+        key => TARGET_TYPE_MAPPING[key] === comment.target_type
+      ) as TargetType;
+
+      if (targetType) {
+        await this.updateTargetCommentCount(targetType, comment.target_id, -1);
+      }
+
+      // Mettre à jour le compteur du parent si c'était une réponse
+      if (comment.parent_id) {
+        await this.updateCommentReplyCount(comment.parent_id, -1);
+      }
+
+      this.logger.log(`Comment ${commentId} deleted by admin`);
+    } catch (error) {
+      this.logger.error(`Error deleting comment ${commentId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * 🗑️ Supprimer plusieurs commentaires en masse (Admin)
+   */
+  async deleteCommentsBulk(ids: number[]): Promise<{ deleted: number; failed: number }> {
+    let deleted = 0;
+    let failed = 0;
+
+    this.logger.log(`Bulk delete requested for ${ids.length} comments`);
+
+    for (const id of ids) {
+      try {
+        await this.deleteCommentAdmin(id);
+        deleted++;
+      } catch (error) {
+        this.logger.warn(`Failed to delete comment ${id}: ${error.message}`);
+        failed++;
+      }
+    }
+
+    this.logger.log(`Bulk delete completed: ${deleted} deleted, ${failed} failed`);
+
+    return { deleted, failed };
+  }
+
+
+
+
 }

@@ -15,6 +15,7 @@ import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../../prisma/prisma.service';
 import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { Prisma } from '@prisma/client';
+import { CreateUserDto } from './dto/create-user.dto';
 
 @Injectable()
 export class UsersService {
@@ -189,12 +190,6 @@ export class UsersService {
    * ✏️ METTRE À JOUR LE PROFIL UTILISATEUR
    */
   async updateUserProfile(userId: number, updateDto: UpdateUserDto, adminId?: number) {
-
-    // ✅ VALIDATION SUPPLÉMENTAIRE CÔTÉ SERVICE
-    if (updateDto.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(updateDto.email)) {
-      throw new BadRequestException('Format d\'email invalide');
-    }
-
     // Vérifier que l'utilisateur existe
     const existingUser = await this.prisma.user.findUnique({
       where: { id: userId }
@@ -204,46 +199,52 @@ export class UsersService {
       throw new NotFoundException('Utilisateur non trouvé');
     }
 
-    // Vérifier l'unicité de l'email si modifié
+    // Vérifier unicité email
     if (updateDto.email && updateDto.email !== existingUser.email) {
       const emailExists = await this.prisma.user.findFirst({
-        where: {
-          email: updateDto.email,
-          id: { not: userId }
-        }
+        where: { email: updateDto.email, id: { not: userId } }
       });
-
       if (emailExists) {
         throw new ConflictException('Cette adresse email est déjà utilisée');
       }
     }
 
-    // Vérifier l'unicité du téléphone si modifié
+    // Vérifier unicité téléphone
     if (updateDto.phone && updateDto.phone !== existingUser.phone) {
       const phoneExists = await this.prisma.user.findFirst({
-        where: {
-          phone: updateDto.phone,
-          id: { not: userId }
-        }
+        where: { phone: updateDto.phone, id: { not: userId } }
       });
-
       if (phoneExists) {
         throw new ConflictException('Ce numéro de téléphone est déjà utilisé');
       }
     }
 
-    // Préparer les données de mise à jour
+    // ✅ Construire l'objet de mise à jour (camelCase DTO → snake_case Prisma)
     const updateData: any = {};
 
-    if (updateDto.firstname) updateData.firstname = updateDto.firstname;
-    if (updateDto.lastname) updateData.lastname = updateDto.lastname;
-    if (updateDto.email) updateData.email = updateDto.email;
-    if (updateDto.phone) updateData.phone = updateDto.phone;
-    if (updateDto.birthDate) updateData.birth_date = new Date(updateDto.birthDate);
-    if (updateDto.gender) updateData.gender = updateDto.gender;
-    if (updateDto.countryId) updateData.country_id = updateDto.countryId;
+    if (updateDto.firstname !== undefined) updateData.firstname = updateDto.firstname;
+    if (updateDto.lastname !== undefined) updateData.lastname = updateDto.lastname;
+    if (updateDto.email !== undefined) updateData.email = updateDto.email;
+    if (updateDto.phone !== undefined) updateData.phone = updateDto.phone || null;
+    if (updateDto.gender !== undefined) updateData.gender = updateDto.gender || null;
 
-    // Mise à jour de l'utilisateur
+    // ✅ Date: camelCase → snake_case
+    if (updateDto.birthDate !== undefined) {
+      updateData.birth_date = updateDto.birthDate ? new Date(updateDto.birthDate) : null;
+    }
+
+    // ✅ IDs: camelCase → snake_case
+    if (updateDto.countryId !== undefined) {
+      updateData.country_id = updateDto.countryId || null;
+    }
+    if (updateDto.regionId !== undefined) {
+      updateData.region_id = updateDto.regionId || null;
+    }
+    if (updateDto.cityId !== undefined) {
+      updateData.city_id = updateDto.cityId || null;
+    }
+
+    // Exécuter la mise à jour
     const updatedUser = await this.prisma.user.update({
       where: { id: userId },
       data: updateData,
@@ -253,35 +254,45 @@ export class UsersService {
         lastname: true,
         email: true,
         phone: true,
-        birth_date: true,
         gender: true,
+        birth_date: true,
+        status: true,
+        level: true,
+        xp: true,
+        total_points: true,
+        available_points: true,
+        avatar_url: true,
         country: {
-          select: {
-            name: true,
-            code: true
-          }
+          select: { id: true, name: true, code: true }
+        },
+        region: {
+          select: { id: true, name: true, code: true }
+        },
+        city_ref: {
+          select: { id: true, name: true }
+        },
+        role: {
+          select: { id: true, name: true, key: true }
         }
       }
     });
 
-    // Log de l'audit
-    await this.securityService.logEvent({
-      user_id: adminId || userId,
-      event_type: 'user_profile_updated',
-      severity: 'low',
-      description: 'Profil utilisateur modifié',
-      ip_address: '127.0.0.1', // TODO: récupérer IP réelle
-      metadata: {
-        updated_fields: Object.keys(updateDto),
-        target_user: userId,
-        updated_by: adminId ? 'admin' : 'self'
-      }
-    });
+    // Audit log (optionnel)
+    if (this.securityService) {
+      await this.securityService.logEvent({
+        user_id: adminId || userId,
+        event_type: 'user_profile_updated',
+        severity: 'low',
+        description: `Profil utilisateur #${userId} modifié`,
+        ip_address: '127.0.0.1',
+        metadata: {
+          updated_fields: Object.keys(updateDto).filter(k => (updateDto as any)[k] !== undefined),
+          target_user: userId
+        }
+      });
+    }
 
-    return {
-      ...updatedUser,
-      phone: updatedUser.phone || undefined // Correction: null -> undefined
-    };
+    return updatedUser;
   }
 
   /**
@@ -842,6 +853,500 @@ export class UsersService {
 
     return this.cloudinaryService.getAvatarUrls(user.avatar_public_id);
   }
+
+
+
+
+
+
+
+  // Dans users.service.ts (backend) - Ajouter ces méthodes
+
+  /**
+   * 📤 EXPORTER LES UTILISATEURS (CSV/Excel)
+   */
+  async exportUsers(
+    filters: { status?: string; search?: string; role?: string; region?: string },
+    format: 'csv' | 'xlsx' = 'xlsx'
+  ): Promise<Buffer> {
+    // Construire les filtres Prisma
+    const where: any = {};
+
+    if (filters.search) {
+      where.OR = [
+        { firstname: { contains: filters.search, mode: 'insensitive' } },
+        { lastname: { contains: filters.search, mode: 'insensitive' } },
+        { email: { contains: filters.search, mode: 'insensitive' } },
+        { phone: { contains: filters.search } },
+      ];
+    }
+
+    if (filters.status) {
+      where.status = filters.status;
+    }
+
+    if (filters.role) {
+      where.role = { key: filters.role };
+    }
+
+    if (filters.region) {
+      where.country = { name: { contains: filters.region, mode: 'insensitive' } };
+    }
+
+    console.log('📊 Export query where:', where);
+
+    // Récupérer les utilisateurs
+    const users = await this.prisma.user.findMany({
+      where,
+      orderBy: { created_at: 'desc' },
+      select: {
+        id: true,
+        firstname: true,
+        lastname: true,
+        email: true,
+        phone: true,
+        gender: true,
+        birth_date: true,
+        status: true,
+        level: true,
+        xp: true,
+        total_points: true,
+        available_points: true,
+        created_at: true,
+        last_login_at: true,
+        verification_level: true,
+        country: {
+          select: { name: true, code: true }
+        },
+        role: {
+          select: { name: true, key: true }
+        },
+        _count: {
+          select: { user_surveys: true }
+        }
+      }
+    });
+
+    console.log(`📊 Found ${users.length} users to export`);
+
+    // Générer le fichier
+    if (format === 'xlsx') {
+      return this.generateUsersExcel(users);
+    } else {
+      return this.generateUsersCsv(users);
+    }
+  }
+
+  /**
+   * 📊 Générer Excel
+   */
+  private async generateUsersExcel(users: any[]): Promise<Buffer> {
+    const ExcelJS = await import('exceljs');
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Afrik Survey';
+    workbook.created = new Date();
+
+    // Feuille principale
+    const worksheet = workbook.addWorksheet('Utilisateurs', {
+      properties: { tabColor: { argb: 'F97316' } }
+    });
+
+    // Colonnes
+    worksheet.columns = [
+      { header: 'ID', key: 'id', width: 8 },
+      { header: 'Prénom', key: 'firstname', width: 15 },
+      { header: 'Nom', key: 'lastname', width: 15 },
+      { header: 'Email', key: 'email', width: 30 },
+      { header: 'Téléphone', key: 'phone', width: 15 },
+      { header: 'Genre', key: 'gender', width: 10 },
+      { header: 'Statut', key: 'status', width: 12 },
+      { header: 'Pays', key: 'country', width: 15 },
+      { header: 'Rôle', key: 'role', width: 15 },
+      { header: 'Niveau', key: 'level', width: 8 },
+      { header: 'XP', key: 'xp', width: 10 },
+      { header: 'Points Total', key: 'total_points', width: 12 },
+      { header: 'Points Dispo', key: 'available_points', width: 12 },
+      { header: 'Sondages', key: 'surveys_count', width: 10 },
+      { header: 'Inscription', key: 'created_at', width: 18 },
+      { header: 'Dernière connexion', key: 'last_login', width: 18 }
+    ];
+
+    // Styliser l'en-tête
+    const headerRow = worksheet.getRow(1);
+    headerRow.font = { bold: true, color: { argb: 'FFFFFF' } };
+    headerRow.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: 'F97316' }
+    };
+    headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
+    headerRow.height = 25;
+
+    // Ajouter les données
+    users.forEach((user, index) => {
+      const row = worksheet.addRow({
+        id: user.id,
+        firstname: user.firstname || '',
+        lastname: user.lastname || '',
+        email: user.email || '',
+        phone: user.phone || '',
+        gender: this.formatGender(user.gender),
+        status: this.formatStatus(user.status),
+        country: user.country?.name || '',
+        role: user.role?.name || 'Panéliste',
+        level: user.level || 1,
+        xp: user.xp || 0,
+        total_points: user.total_points || 0,
+        available_points: user.available_points || 0,
+        surveys_count: user._count?.user_surveys || 0,
+        created_at: user.created_at,
+        last_login: user.last_login_at
+      });
+
+      // Alterner les couleurs
+      if (index % 2 === 1) {
+        row.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: 'FFF7ED' }
+        };
+      }
+
+      // Colorer selon le statut
+      const statusCell = row.getCell('status');
+      switch (user.status) {
+        case 'active':
+          statusCell.font = { color: { argb: '10B981' }, bold: true };
+          break;
+        case 'inactive':
+          statusCell.font = { color: { argb: '6B7280' } };
+          break;
+        case 'suspended':
+          statusCell.font = { color: { argb: 'F59E0B' }, bold: true };
+          break;
+        case 'banned':
+          statusCell.font = { color: { argb: 'EF4444' }, bold: true };
+          break;
+      }
+    });
+
+    // Formater les dates
+    worksheet.getColumn('created_at').numFmt = 'DD/MM/YYYY HH:mm';
+    worksheet.getColumn('last_login').numFmt = 'DD/MM/YYYY HH:mm';
+
+    // Figer la première ligne
+    worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+
+    // Filtres automatiques
+    worksheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: worksheet.columns.length }
+    };
+
+    // ═══════════════════════════════════════════════════════════
+    // FEUILLE RÉSUMÉ
+    // ═══════════════════════════════════════════════════════════
+    const summarySheet = workbook.addWorksheet('Résumé', {
+      properties: { tabColor: { argb: '10B981' } }
+    });
+
+    summarySheet.mergeCells('A1:C1');
+    const titleCell = summarySheet.getCell('A1');
+    titleCell.value = '📊 Résumé Export Utilisateurs';
+    titleCell.font = { size: 16, bold: true, color: { argb: 'F97316' } };
+    titleCell.alignment = { horizontal: 'center' };
+
+    summarySheet.getCell('A3').value = 'Date d\'export:';
+    summarySheet.getCell('B3').value = new Date();
+    summarySheet.getCell('B3').numFmt = 'DD/MM/YYYY HH:mm';
+
+    const activeCount = users.filter(u => u.status === 'active').length;
+    const inactiveCount = users.filter(u => u.status === 'inactive').length;
+    const suspendedCount = users.filter(u => u.status === 'suspended').length;
+    const bannedCount = users.filter(u => u.status === 'banned').length;
+    const totalPoints = users.reduce((sum, u) => sum + (u.total_points || 0), 0);
+
+    const stats = [
+      ['Total exportés', users.length],
+      ['Actifs', activeCount],
+      ['Inactifs', inactiveCount],
+      ['Suspendus', suspendedCount],
+      ['Bannis', bannedCount],
+      ['', ''],
+      ['Total Points', totalPoints],
+      ['Moyenne points/user', users.length > 0 ? Math.round(totalPoints / users.length) : 0]
+    ];
+
+    let currentRow = 5;
+    stats.forEach(([label, value]) => {
+      if (label) {
+        summarySheet.getCell(`A${currentRow}`).value = label;
+        summarySheet.getCell(`A${currentRow}`).font = { bold: true };
+        summarySheet.getCell(`B${currentRow}`).value = value;
+      }
+      currentRow++;
+    });
+
+    summarySheet.getColumn('A').width = 25;
+    summarySheet.getColumn('B').width = 15;
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    return buffer as Buffer;
+  }
+
+  /**
+   * 📄 Générer CSV
+   */
+  private generateUsersCsv(users: any[]): Buffer {
+    const headers = [
+      'ID', 'Prénom', 'Nom', 'Email', 'Téléphone', 'Genre',
+      'Statut', 'Pays', 'Rôle', 'Niveau', 'XP', 'Points Total',
+      'Points Dispo', 'Sondages', 'Inscription', 'Dernière connexion'
+    ];
+
+    const rows = users.map(user => [
+      user.id,
+      user.firstname || '',
+      user.lastname || '',
+      user.email || '',
+      user.phone || '',
+      this.formatGender(user.gender),
+      this.formatStatus(user.status),
+      user.country?.name || '',
+      user.role?.name || 'Panéliste',
+      user.level || 1,
+      user.xp || 0,
+      user.total_points || 0,
+      user.available_points || 0,
+      user._count?.user_surveys || 0,
+      user.created_at ? new Date(user.created_at).toLocaleDateString('fr-FR') : '',
+      user.last_login_at ? new Date(user.last_login_at).toLocaleDateString('fr-FR') : ''
+    ]);
+
+    const csvContent = [
+      headers.join(';'),
+      ...rows.map(row => row.map(cell => `"${String(cell).replace(/"/g, '""')}"`).join(';'))
+    ].join('\n');
+
+    // BOM UTF-8 pour Excel
+    return Buffer.from('\uFEFF' + csvContent, 'utf-8');
+  }
+
+// Helpers
+  private formatGender(gender: string | null): string {
+    if (!gender) return '';
+    const map: Record<string, string> = {
+      'M': 'Homme', 'F': 'Femme', 'male': 'Homme', 'female': 'Femme', 'other': 'Autre'
+    };
+    return map[gender] || gender;
+  }
+
+  private formatStatus(status: string): string {
+    const map: Record<string, string> = {
+      'active': 'Actif', 'inactive': 'Inactif', 'suspended': 'Suspendu', 'banned': 'Banni'
+    };
+    return map[status] || status;
+  }
+
+
+
+  /**
+   * 🔐 RÉINITIALISER MOT DE PASSE (Admin)
+   * Permet à un admin de réinitialiser le mot de passe sans connaître l'ancien
+   */
+  async adminResetPassword(userId: number, newPassword: string, adminId: number) {
+    // Vérifier que l'utilisateur existe
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, firstname: true, lastname: true }
+    });
+
+    if (!user) {
+      throw new NotFoundException('Utilisateur non trouvé');
+    }
+
+    // Valider le nouveau mot de passe
+    if (!newPassword || newPassword.length < 8) {
+      throw new BadRequestException('Le mot de passe doit contenir au moins 8 caractères');
+    }
+
+    // Hasher le nouveau mot de passe
+    const saltRounds = 12;
+    const hashedPassword = await bcrypt.hash(newPassword, saltRounds);
+
+    // Mettre à jour le mot de passe
+    await this.prisma.user.update({
+      where: { id: userId },
+      data: {
+        password_hash: hashedPassword,
+        last_password_change: new Date(),
+        failed_login_attempts: 0,
+        account_locked_until: null
+      }
+    });
+
+    // Invalider toutes les sessions de l'utilisateur
+    const sessionsResult = await this.prisma.userSession.updateMany({
+      where: { user_id: userId, is_active: true },
+      data: {
+        is_active: false,
+        logout_at: new Date()
+      }
+    });
+
+    // Log de sécurité
+    await this.securityService.logEvent({
+      user_id: adminId,
+      event_type: 'admin_password_reset',
+      severity: 'high',
+      description: `Mot de passe réinitialisé pour l'utilisateur #${userId} par admin #${adminId}`,
+      ip_address: '127.0.0.1',
+      metadata: {
+        target_user_id: userId,
+        target_user_email: user.email,
+        admin_id: adminId,
+        sessions_invalidated: sessionsResult.count
+      }
+    });
+
+    return {
+      success: true,
+      message: 'Mot de passe réinitialisé avec succès',
+      sessions_invalidated: sessionsResult.count
+    };
+  }
+
+
+
+
+
+  /**
+   * 👤 CRÉER UN UTILISATEUR (Admin)
+   */
+  async createUser(createDto: CreateUserDto, adminId: number) {
+    // Vérifier unicité email
+    const existingEmail = await this.prisma.user.findFirst({
+      where: { email: createDto.email }
+    });
+
+    if (existingEmail) {
+      throw new ConflictException('Cette adresse email est déjà utilisée');
+    }
+
+    // Vérifier unicité téléphone si fourni
+    if (createDto.phone) {
+      const normalizedPhone = this.normalizePhone(createDto.phone);
+      const existingPhone = await this.prisma.user.findFirst({
+        where: { phone: normalizedPhone }
+      });
+
+      if (existingPhone) {
+        throw new ConflictException('Ce numéro de téléphone est déjà utilisé');
+      }
+    }
+
+    // Vérifier que le rôle existe
+    const role = await this.prisma.role.findUnique({
+      where: { id: createDto.roleId }
+    });
+
+    if (!role) {
+      throw new BadRequestException('Rôle invalide');
+    }
+
+    // Hasher le mot de passe
+    const saltRounds = 12;
+    const hashedPassword = await bcrypt.hash(createDto.password, saltRounds);
+
+    // Générer un code de parrainage unique
+    const referralCode = await this.generateUniqueReferralCode();
+
+    // Créer l'utilisateur
+    const user = await this.prisma.user.create({
+      data: {
+        firstname: createDto.firstname,
+        lastname: createDto.lastname,
+        email: createDto.email,
+        phone: createDto.phone ? this.normalizePhone(createDto.phone) : null,
+        password_hash: hashedPassword,
+        gender: createDto.gender || null,
+        birth_date: createDto.birthDate ? new Date(createDto.birthDate) : null,
+        country_id: createDto.countryId || null,
+        region_id: createDto.regionId || null,
+        city_id: createDto.cityId || null,
+        role_id: createDto.roleId,
+        status: createDto.status || 'active',
+        referral_code: referralCode,
+        email_verified: false,
+        phone_verified: false,
+        xp: 0,
+        level: 1,
+        next_level_xp: 100,
+        total_points: 0,
+        available_points: 0,
+        language: 'fr',
+        timezone: 'Africa/Dakar',
+        verification_level: 'basic',
+        fraud_score: 0
+      },
+      include: {
+        country: { select: { id: true, name: true, code: true } },
+        region: { select: { id: true, name: true, code: true } },
+        city_ref: { select: { id: true, name: true } },
+        role: { select: { id: true, name: true, key: true } }
+      }
+    });
+
+    // Log de sécurité
+    await this.securityService.logEvent({
+      user_id: adminId,
+      event_type: 'user_created_by_admin',
+      severity: 'medium',
+      description: `Utilisateur #${user.id} créé par admin #${adminId}`,
+      ip_address: '127.0.0.1',
+      metadata: {
+        new_user_id: user.id,
+        new_user_email: user.email,
+        admin_id: adminId,
+        role_assigned: role.key
+      }
+    });
+
+    return user;
+  }
+
+// Méthodes utilitaires
+  private normalizePhone(phone: string): string {
+    let normalized = phone.replace(/[\s\-\(\)]/g, '');
+
+    if (normalized.startsWith('7') && normalized.length === 9) {
+      normalized = '+221' + normalized;
+    } else if (normalized.startsWith('221') && normalized.length === 12) {
+      normalized = '+' + normalized;
+    } else if (normalized.startsWith('0')) {
+      normalized = '+221' + normalized.substring(1);
+    } else if (!normalized.startsWith('+')) {
+      normalized = '+' + normalized;
+    }
+
+    return normalized;
+  }
+
+  private async generateUniqueReferralCode(): Promise<string> {
+    let referralCode: string;
+    let isUnique = false;
+
+    do {
+      referralCode = Math.random().toString(36).substr(2, 8).toUpperCase();
+      const existingUser = await this.prisma.user.findFirst({
+        where: { referral_code: referralCode }
+      });
+      isUnique = !existingUser;
+    } while (!isUnique);
+
+    return referralCode;
+  }
+
 
 
 

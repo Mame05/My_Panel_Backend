@@ -188,19 +188,27 @@ export class SocialAnalyticsService {
 
 
   /**
-   * 📊 Statistiques sociales globales
+   * 📊 Statistiques sociales globales - CORRIGÉ
    */
   async getGlobalSocialStats(): Promise<SocialStatsDto> {
     try {
       const [
         totalComments,
         totalLikes,
+        uniqueContributors,  // ✅ AJOUTER
         avgCommentsPerDay,
         topContributors,
         popularContent
       ] = await Promise.all([
         this.prisma.comment.count({ where: { is_approved: true } }),
         this.prisma.like.count(),
+
+        // ✅ AJOUTER : Compter les contributeurs uniques
+        this.prisma.comment.groupBy({
+          by: ['user_id'],
+          where: { is_approved: true }
+        }).then(result => result.length),
+
         this.getAvgCommentsPerDay(),
         this.getTopContributors(),
         this.getPopularContent(),
@@ -209,8 +217,9 @@ export class SocialAnalyticsService {
       return {
         totalComments,
         totalLikes,
-        userComments: 0, // Sera calculé selon l'utilisateur connecté
-        userLikes: 0,    // Sera calculé selon l'utilisateur connecté
+        uniqueContributors,  // ✅ AJOUTER
+        userComments: 0,
+        userLikes: 0,
         avgCommentsPerDay,
         topContributors,
         popularContent,
@@ -220,6 +229,7 @@ export class SocialAnalyticsService {
       throw error;
     }
   }
+
 
   /**
    * 📊 Statistiques sociales d'un utilisateur
@@ -519,4 +529,169 @@ export class SocialAnalyticsService {
       return [];
     }
   }
+
+
+
+
+
+
+
+  /**
+   * 📊 Statistiques temps réel pour le dashboard admin
+   */
+  async getRealtimeStats(): Promise<{
+    activeSessions: number;
+    commentsToday: number;
+    likesToday: number;
+    pendingModeration: number;
+    flaggedComments: number;
+    recentActivity: Array<{
+      id: number;
+      type: 'comment' | 'like';
+      userId: number;
+      userName: string;
+      targetType: string;
+      targetId: number;
+      createdAt: Date;
+    }>;
+  }> {
+    try {
+      const now = new Date();
+      const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+      const thirtyMinutesAgo = new Date(now.getTime() - 30 * 60 * 1000);
+
+      const [
+        activeSessions,
+        commentsToday,
+        likesToday,
+        pendingModeration,
+        flaggedComments,
+        recentComments,
+        recentLikes
+      ] = await Promise.all([
+        // Sessions actives (< 30 min)
+        this.prisma.userSession.count({
+          where: {
+            is_active: true,
+            last_activity: { gte: thirtyMinutesAgo }
+          }
+        }),
+
+        // Commentaires aujourd'hui
+        this.prisma.comment.count({
+          where: {
+            created_at: { gte: today }
+          }
+        }),
+
+        // Likes aujourd'hui
+        this.prisma.like.count({
+          where: {
+            created_at: { gte: today }
+          }
+        }),
+
+        // En attente de modération
+        this.prisma.comment.count({
+          where: {
+            is_approved: false,
+            is_flagged: false
+          }
+        }),
+
+        // Commentaires signalés
+        this.prisma.comment.count({
+          where: {
+            is_flagged: true
+          }
+        }),
+
+        // Commentaires récents (dernière heure)
+        this.prisma.comment.findMany({
+          where: {
+            created_at: { gte: new Date(now.getTime() - 60 * 60 * 1000) }
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                firstname: true,
+                lastname: true
+              }
+            }
+          },
+          orderBy: { created_at: 'desc' },
+          take: 10
+        }),
+
+        // Likes récents (dernière heure)
+        this.prisma.like.findMany({
+          where: {
+            created_at: { gte: new Date(now.getTime() - 60 * 60 * 1000) }
+          },
+          include: {
+            user: {
+              select: {
+                id: true,
+                firstname: true,
+                lastname: true
+              }
+            }
+          },
+          orderBy: { created_at: 'desc' },
+          take: 10
+        })
+      ]);
+
+      // Combiner et trier l'activité récente
+      const recentActivity = [
+        ...recentComments.map(c => ({
+          id: c.id,
+          type: 'comment' as const,
+          userId: c.user.id,
+          userName: `${c.user.firstname} ${c.user.lastname}`.trim(),
+          targetType: c.target_type,
+          targetId: c.target_id,
+          createdAt: c.created_at
+        })),
+        ...recentLikes.map(l => ({
+          id: l.id,
+          type: 'like' as const,
+          userId: l.user.id,
+          userName: `${l.user.firstname} ${l.user.lastname}`.trim(),
+          targetType: l.target_type,
+          targetId: l.target_id,
+          createdAt: l.created_at
+        }))
+      ].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime()).slice(0, 15);
+
+      this.logger.log(`Realtime stats: ${activeSessions} sessions, ${commentsToday} comments today`);
+
+      return {
+        activeSessions,
+        commentsToday,
+        likesToday,
+        pendingModeration,
+        flaggedComments,
+        recentActivity
+      };
+
+    } catch (error) {
+      this.logger.error('Error getting realtime stats:', error);
+      return {
+        activeSessions: 0,
+        commentsToday: 0,
+        likesToday: 0,
+        pendingModeration: 0,
+        flaggedComments: 0,
+        recentActivity: []
+      };
+    }
+  }
+
+
+
+
+
+
 }
