@@ -73,18 +73,53 @@ export class AuthService {
     // ================================================================
     // ✅ CORRECTION : Recherche insensible à la casse
     // ================================================================
-    const whereClause = isEmail
-      ? {
+    let whereClause: any;
+
+    if (isEmail) {
+      whereClause = {
         email: {
           equals: login,
-          mode: 'insensitive' as const, // ← Recherche insensible à la casse !
+          mode: 'insensitive' as const,
         },
         status: { not: 'deleted' as const },
+      };
+    } else {
+      // ✅ Recherche téléphone ULTRA-FLEXIBLE pour tous les pays
+      const normalizedPhone = this.normalizePhone(login);
+      const phoneWithoutPlus = normalizedPhone.replace(/^\+/, '');
+      const rawCleaned = login.replace(/[^\d]/g, '');
+
+      const phoneVariants: string[] = [
+        normalizedPhone,
+        phoneWithoutPlus,
+        '+' + phoneWithoutPlus,
+        rawCleaned,
+        '+' + rawCleaned,
+      ];
+
+      // Si commence par 0, ajouter TOUS les indicatifs possibles
+      if (rawCleaned.startsWith('0')) {
+        const withoutZero = rawCleaned.substring(1);
+        const countryCodes = ['221', '225', '226', '228', '229', '223'];
+
+        for (const code of countryCodes) {
+          phoneVariants.push(code + rawCleaned);
+          phoneVariants.push('+' + code + rawCleaned);
+          phoneVariants.push(code + withoutZero);
+          phoneVariants.push('+' + code + withoutZero);
+        }
       }
-      : {
-        phone: this.normalizePhone(login),
+
+      const uniqueVariants = [...new Set(phoneVariants.filter(v => v.length >= 8))];
+
+      console.log('🔍 PHONE SEARCH - Input:', login);
+      console.log('🔍 PHONE SEARCH - Variants:', uniqueVariants);
+
+      whereClause = {
+        phone: { in: uniqueVariants },
         status: { not: 'deleted' as const },
       };
+    }
 
     console.log('🔍 WHERE CLAUSE:', JSON.stringify(whereClause, null, 2));
 
@@ -1929,38 +1964,163 @@ export class AuthService {
   }
 
   /**
-   * Vérifier format téléphone
+   * Vérifier et valider le format d'un numéro de téléphone
+   * Supporte les 6 pays : Sénégal, Côte d'Ivoire, Togo, Bénin, Burkina Faso, Mali
    */
   async verifyPhoneFormat(phone: string) {
-    // Nettoyage basique du numéro
+    // Nettoyage : garder uniquement chiffres et +
     const cleanPhone = phone.replace(/[^\d+]/g, '');
 
-    // Validation basique
-    const isValid = cleanPhone.length >= 8 && cleanPhone.length <= 15;
+    // Supprimer le + pour analyse
+    let digits = cleanPhone.startsWith('+') ? cleanPhone.substring(1) : cleanPhone;
 
-    // Normalisation pour les numéros sénégalais
-    let normalized = cleanPhone;
-    if (
-      cleanPhone.startsWith('77') ||
-      cleanPhone.startsWith('78') ||
-      cleanPhone.startsWith('70')
-    ) {
-      normalized = `+221${cleanPhone}`;
-    } else if (cleanPhone.startsWith('221') && !cleanPhone.startsWith('+')) {
-      normalized = `+${cleanPhone}`;
+    // Configuration des pays
+    const countries = {
+      SN: { code: '221', name: 'Sénégal', flag: '🇸🇳' },
+      CI: { code: '225', name: "Côte d'Ivoire", flag: '🇨🇮' },
+      TG: { code: '228', name: 'Togo', flag: '🇹🇬' },
+      BJ: { code: '229', name: 'Bénin', flag: '🇧🇯' },
+      BF: { code: '226', name: 'Burkina Faso', flag: '🇧🇫' },
+      ML: { code: '223', name: 'Mali', flag: '🇲🇱' },
+    };
+
+    let detectedCountry: string | null = null;
+    let normalized: string = digits;
+    let isValid = false;
+    let formatDescription = '';
+
+    // ============================================================
+    // DÉTECTION SI COMMENCE PAR UN INDICATIF PAYS
+    // ============================================================
+    const countryByCode = Object.entries(countries).find(([_, c]) => digits.startsWith(c.code));
+
+    if (countryByCode) {
+      const [countryKey, countryInfo] = countryByCode;
+      detectedCountry = countryKey;
+      normalized = digits;
+
+      // Valider la longueur selon le pays
+      const localPart = digits.substring(countryInfo.code.length);
+
+      switch (countryKey) {
+        case 'SN': // 221 + 9 chiffres = 12 total
+          isValid = localPart.length === 9 && /^7[05678]/.test(localPart);
+          formatDescription = '221 7X XXX XX XX';
+          break;
+        case 'CI': // 225 + 10 chiffres = 13 total (peut avoir 0 devant)
+          isValid = (localPart.length === 10 || localPart.length === 9) && /^0?[157]/.test(localPart);
+          formatDescription = '225 0X XX XX XX XX';
+          break;
+        case 'TG': // 228 + 8 chiffres = 11 total
+          isValid = localPart.length === 8 && /^9/.test(localPart);
+          formatDescription = '228 9X XX XX XX';
+          break;
+        case 'BJ': // 229 + 8-10 chiffres = 11-13 total
+          isValid = (localPart.length >= 8 && localPart.length <= 10);
+          formatDescription = '229 XX XX XX XX';
+          break;
+        case 'BF': // 226 + 8 chiffres = 11 total
+          isValid = localPart.length === 8 && /^[567]/.test(localPart);
+          formatDescription = '226 XX XX XX XX';
+          break;
+        case 'ML': // 223 + 8 chiffres = 11 total
+          isValid = localPart.length === 8;
+          formatDescription = '223 XX XX XX XX';
+          break;
+      }
+    } else {
+      // ============================================================
+      // DÉTECTION PAR FORMAT LOCAL (sans indicatif)
+      // ============================================================
+
+      // Côte d'Ivoire : 0[157]XXXXXXXX (10 chiffres)
+      if (/^0[157]\d{8}$/.test(digits)) {
+        detectedCountry = 'CI';
+        normalized = '225' + digits.substring(1);
+        isValid = true;
+        formatDescription = '0X XX XX XX XX → 225...';
+      }
+      // Bénin : 0[19]XXXXXXXX (10 chiffres avec 0)
+      else if (/^0[19]\d{8}$/.test(digits)) {
+        detectedCountry = 'BJ';
+        normalized = '229' + digits; // Garder le 0
+        isValid = true;
+        formatDescription = '0X XX XX XX XX → 229...';
+      }
+      // Sénégal : 7[05678]XXXXXXX (9 chiffres)
+      else if (/^7[05678]\d{7}$/.test(digits)) {
+        detectedCountry = 'SN';
+        normalized = '221' + digits;
+        isValid = true;
+        formatDescription = '7X XXX XX XX → 221...';
+      }
+      // Togo : 9XXXXXXX (8 chiffres commençant par 9)
+      else if (/^9\d{7}$/.test(digits)) {
+        detectedCountry = 'TG';
+        normalized = '228' + digits;
+        isValid = true;
+        formatDescription = '9X XX XX XX → 228...';
+      }
+      // Bénin ancien format : 8 chiffres
+      else if (/^(40|41|42|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|90|91|92|93|94|95|96|97)\d{6}$/.test(digits)) {
+        detectedCountry = 'BJ';
+        normalized = '229' + digits;
+        isValid = true;
+        formatDescription = 'XX XX XX XX → 229...';
+      }
+      // Burkina Faso : 8 chiffres
+      else if (/^(50|51|52|54|55|56|57|58|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79)\d{6}$/.test(digits)) {
+        detectedCountry = 'BF';
+        normalized = '226' + digits;
+        isValid = true;
+        formatDescription = 'XX XX XX XX → 226...';
+      }
+      // Mali : 8 chiffres
+      else if (/^(20|21|44|5\d|6\d|7\d|8\d|9\d)\d{6}$/.test(digits)) {
+        detectedCountry = 'ML';
+        normalized = '223' + digits;
+        isValid = true;
+        formatDescription = 'XX XX XX XX → 223...';
+      }
+      // Format non reconnu
+      else {
+        isValid = digits.length >= 8 && digits.length <= 15;
+        formatDescription = 'Format non reconnu';
+      }
     }
 
+    // Construire la réponse
+    const countryInfo = detectedCountry ? countries[detectedCountry] : null;
+
     return {
+      // Input original
       phone: phone,
       cleaned: cleanPhone,
+
+      // Résultat normalisation
       normalized: normalized,
+      normalizedWithPlus: '+' + normalized,
+
+      // Validation
       isValid: isValid,
-      country: normalized.startsWith('+221') ? 'SN' : 'unknown',
-      format: normalized.startsWith('+221') ? 'senegal' : 'international',
+
+      // Pays détecté
+      country: detectedCountry,
+      countryCode: countryInfo?.code || null,
+      countryName: countryInfo?.name || 'Inconnu',
+      countryFlag: countryInfo?.flag || '🌍',
+
+      // Format
+      format: formatDescription,
+
+      // Variantes pour recherche (utile pour debug)
+      searchVariants: isValid ? [
+        normalized,
+        '+' + normalized,
+      ] : [],
     };
   }
 
-  // ===== MÉTHODES UTILITAIRES PRIVÉES =====
 
   /**
    * Générer les tokens JWT
@@ -2080,28 +2240,79 @@ export class AuthService {
     return emailRegex.test(str);
   }
 
+
   /**
-   * Normaliser un numéro de téléphone
+   * Normaliser un numéro de téléphone pour les 6 pays supportés
+   * Retourne le format SANS + pour correspondre aux données existantes en DB
    */
   private normalizePhone(phone: string): string {
-    // Supprimer tous les caractères non numériques sauf le +
-    let normalized = phone.replace(/[\s\-\(\)]/g, '');
+    let normalized = phone.replace(/[^\d+]/g, '');
 
-    // Gestion spécifique pour le Sénégal
-    if (normalized.startsWith('7') && normalized.length === 9) {
-      normalized = '+221' + normalized;
-    } else if (normalized.startsWith('221') && normalized.length === 12) {
-      normalized = '+' + normalized;
-    } else if (normalized.startsWith('0')) {
-      // Supprimer le 0 initial si présent
-      normalized = '+221' + normalized.substring(1);
-    } else if (!normalized.startsWith('+')) {
-      // Ajouter + si manquant
-      normalized = '+' + normalized;
+    if (normalized.startsWith('+')) {
+      normalized = normalized.substring(1);
     }
 
+    const countryCodes = ['221', '225', '226', '228', '229', '223'];
+    const hasCountryCode = countryCodes.some(code => normalized.startsWith(code));
+
+    if (hasCountryCode) {
+      const match = normalized.match(/^(221|225|226|228|229|223)0(\d{8,10})$/);
+      if (match) {
+        return match[1] + match[2];
+      }
+      return normalized;
+    }
+
+    // ============================================================
+    // TRAITEMENT AVEC 0 INITIAL (AVANT suppression)
+    // ============================================================
+
+    // CÔTE D'IVOIRE (225) - 10 chiffres : 0[157]XXXXXXXX
+    if (/^0[157]\d{8}$/.test(normalized)) {
+      return '225' + normalized.substring(1);
+    }
+
+    // ✅ BÉNIN (229) - Nouveau format 10 chiffres : 0[19]XXXXXXXX
+    if (/^0[19]\d{8}$/.test(normalized)) {
+      return '229' + normalized; // Garder le 0 car format DB = 2290XXXXXXXXX
+    }
+
+    // ============================================================
+    // SUPPRESSION DU 0 INITIAL POUR AUTRES PAYS
+    // ============================================================
+    if (normalized.startsWith('0')) {
+      normalized = normalized.substring(1);
+    }
+
+    // SÉNÉGAL (221) - 9 chiffres : 7[05678]XXXXXXX
+    if (/^7[05678]\d{7}$/.test(normalized)) {
+      return '221' + normalized;
+    }
+
+    // TOGO (228) - 8 chiffres : 9XXXXXXX
+    if (/^9\d{7}$/.test(normalized)) {
+      return '228' + normalized;
+    }
+
+    // BÉNIN (229) - Ancien format 8 chiffres
+    if (/^(40|41|42|51|52|53|54|55|56|57|58|59|60|61|62|63|64|65|66|67|68|69|90|91|92|93|94|95|96|97)\d{6}$/.test(normalized)) {
+      return '229' + normalized;
+    }
+
+    // BURKINA FASO (226) - 8 chiffres
+    if (/^(50|51|52|54|55|56|57|58|60|61|62|63|64|65|66|67|68|69|70|71|72|73|74|75|76|77|78|79)\d{6}$/.test(normalized)) {
+      return '226' + normalized;
+    }
+
+    // MALI (223) - 8 chiffres
+    if (/^(20|21|44|5\d|6\d|7\d|8\d|9\d)\d{6}$/.test(normalized)) {
+      return '223' + normalized;
+    }
+
+    console.log('⚠️ PHONE FORMAT NOT RECOGNIZED:', normalized);
     return normalized;
   }
+
 
   /**
    * Valider un mot de passe
