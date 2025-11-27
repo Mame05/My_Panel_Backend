@@ -26,8 +26,8 @@ export class EducationLevelsService {
     const levels = await this.prisma.educationLevel.findMany({
       where,
       orderBy: [
-        { level: 'asc' },
-        { sort_order: 'asc' }
+        { sort_order: 'asc' },
+        { id: 'asc' },
       ],
       select: {
         id: true,
