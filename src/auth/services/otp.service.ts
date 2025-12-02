@@ -1,7 +1,7 @@
 // ===== src/auth/services/otp.service.ts =====
 import { Injectable, Logger, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../../../prisma/prisma.service';
-import { SmsService } from './sms.service';
+import { SmsService } from '../../sms/sms.service';
 import { OtpType, OtpResult } from '../types/otp.types';
 import * as crypto from 'crypto';
 

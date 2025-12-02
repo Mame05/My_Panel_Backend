@@ -12,11 +12,14 @@ import { SecurityService } from './services/security.service';
 import { FraudDetectionService } from './services/fraud-detection.service';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { PasswordAdapterService } from './services/password-adapter.service';
-import { SmsService } from './services/sms.service';
 import { OtpService } from './services/otp.service';
+import { SmsModule } from '../sms/sms.module';
+import { RewardsModule } from '../rewards/rewards.module';
 
 @Module({
   imports: [
+    SmsModule,
+    RewardsModule,
     PassportModule.register({ defaultStrategy: 'jwt' }),
     JwtModule.registerAsync({
       imports: [ConfigModule],
@@ -39,7 +42,6 @@ import { OtpService } from './services/otp.service';
     SecurityService,
     FraudDetectionService,
     PasswordAdapterService,
-    SmsService,           // ✅ Service SMS
     OtpService,           // ✅ Service OTP
   ],
   exports: [

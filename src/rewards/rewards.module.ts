@@ -21,6 +21,7 @@ import { BadgesController } from './badges.controller';
 import { PrismaModule } from '../../prisma/prisma.module';
 import { RewardsService } from './services/rewards.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
+import { XpUtilsService } from './services/xp-utils.service';
 
 @Module({
   imports: [PrismaModule,  CloudinaryModule,],
@@ -42,6 +43,7 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
     ReferralHook,
    // XpAttributionInterceptor,
     DailyLoginMiddleware,
+    XpUtilsService
   ],
   exports: [
     // Services exportés pour les autres modules
@@ -52,6 +54,7 @@ import { CloudinaryModule } from '../cloudinary/cloudinary.module';
     // ✅ NOUVEAUX : Hooks exportés
     SurveyCompletionHook,
     ReferralHook,
+    XpUtilsService
   ],
 })
 export class RewardsModule implements NestModule {

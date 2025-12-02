@@ -22,6 +22,7 @@ import { DashboardModule } from './dashboard/dashboard.module';
 import { PaymentModule } from './payments/payment.module';
 import { ReferenceDataModule } from './reference-data/reference-data.module';
 import { AnalysisModule } from './survey-analysis/analysis.module';
+import { SmsModule } from './sms/sms.module';
 // import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
@@ -61,6 +62,7 @@ import { AnalysisModule } from './survey-analysis/analysis.module';
     PaymentModule,
     ReferenceDataModule,
     AnalysisModule,
+    SmsModule
 
 
   ],

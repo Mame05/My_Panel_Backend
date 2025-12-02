@@ -28,8 +28,10 @@ import {
   TokensDto
 } from './dto/auth.dto';
 import { PasswordAdapterService } from './services/password-adapter.service';
-import { SmsService } from './services/sms.service';
 import { OtpService } from './services/otp.service';
+import { SmsService } from '../sms/sms.service';
+import { XpUtilsService } from 'src/rewards/services/xp-utils.service';
+
 
 @Injectable()
 export class AuthService {
@@ -43,6 +45,7 @@ export class AuthService {
     private passwordAdapter: PasswordAdapterService,
     private otpService: OtpService, // ✅ NOUVEAU
     private smsService: SmsService, // ✅ NOUVEAU
+    private xpUtilsService: XpUtilsService, // ✅ NOUVEAU
   ) {}
 
   /**
@@ -2789,22 +2792,27 @@ export class AuthService {
       metadata: { phone: user.phone },
     });
 
-    // Bonus XP pour vérification
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        xp: { increment: 20 },
-        total_points: { increment: 100 },
-      },
-    });
+    // ✅ NOUVEAU CODE (CORRECT) :
+// Utiliser XpUtilsService pour incrémenter avec recalcul du niveau
+    const xpResult = await this.xpUtilsService.incrementXpWithLevelUpdate(
+      user.id,
+      20, // XP bonus
+      {
+        phone_verified: true, // Si pas déjà fait
+      }
+    );
+
 
     return {
       message: 'Téléphone vérifié avec succès',
       verified: true,
       accountActivated: user.status === 'inactive',
       bonusXp: 20,
-      bonusPoints: 100,
+      bonusPoints: 0,
+      leveledUp: xpResult.leveledUp,
+      newLevel: xpResult.newLevel,
     };
+
   }
 
   /**

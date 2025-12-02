@@ -1,8 +1,12 @@
+// ================================================================
 // src/panelist/panelist-surveys.service.ts
+// ✅ VERSION CORRIGÉE AVEC COMPTEURS GLOBAUX
+// ================================================================
+
 import { Injectable } from '@nestjs/common';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
-import { RewardsService } from '../rewards/services/rewards.service'; // ✅ AJOUT
+import { RewardsService } from '../rewards/services/rewards.service';
 
 type ListStatus = 'all' | 'available' | 'in_progress' | 'completed';
 type ListSort = 'published_at' | 'popular' | 'reward' | 'duration';
@@ -10,10 +14,13 @@ type ListOrder = 'asc' | 'desc';
 
 @Injectable()
 export class PanelistSurveysService {
-  constructor(private prisma: PrismaService, private rewardsService: RewardsService, ) {}
+  constructor(
+    private prisma: PrismaService,
+    private rewardsService: RewardsService,
+  ) {}
 
   // ========================================================
-  // LISTING - CORRIGÉ
+  // ✅ LISTING - AVEC COMPTEURS GLOBAUX
   // ========================================================
   async listForPanelist(params: {
     userId: number;
@@ -34,7 +41,7 @@ export class PanelistSurveysService {
       order = 'desc',
     } = params;
 
-    // 1) ✅ Récupérer l'utilisateur avec TOUTES les relations nécessaires
+    // 1) Récupérer l'utilisateur avec TOUTES les relations nécessaires
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -45,7 +52,7 @@ export class PanelistSurveysService {
         city: true,
         gender: true,
         birth_date: true,
-        level: true,  // ✅ AJOUTER CETTE LIGNE
+        level: true,
         profession_id: true,
         profession: { select: { key: true } },
         education_level_id: true,
@@ -61,7 +68,7 @@ export class PanelistSurveysService {
       ? Math.floor((Date.now() - user.birth_date.getTime()) / (365.25 * 24 * 60 * 60 * 1000))
       : null;
 
-    // 3) Base where
+    // 3) Base where pour sondages actifs
     const baseWhere: Prisma.SurveyWhereInput = {
       status: 'active',
       OR: [{ expires_at: null }, { expires_at: { gte: new Date() } }],
@@ -85,12 +92,12 @@ export class PanelistSurveysService {
     });
     const userSurveysMap = new Map(userSurveys.map((us) => [us.survey_id, us]));
 
-    // 5) Surfetch
+    // 5) Surfetch pour avoir assez de données après filtrage
     const fetchMultiplier = status === 'available' ? 5 : 2;
     const fetchLimit = limit * fetchMultiplier;
     const skip = (page - 1) * limit;
 
-    // 6) ✅ Transaction avec counts sociaux (corrigés)
+    // 6) Transaction avec counts sociaux
     const [totalActive, surveys] = await this.prisma.$transaction([
       this.prisma.survey.count({ where: baseWhere }),
       this.prisma.survey.findMany({
@@ -118,18 +125,15 @@ export class PanelistSurveysService {
           current_participants: true,
           max_participants: true,
           completion_rate: true,
-
-          // ✅ AJOUTER CES 3 LIGNES
           cover_image_url: true,
           cover_image_public_id: true,
           cover_image_metadata: true,
-
           _count: { select: { user_surveys: true } },
         },
       }),
     ]);
 
-    // 6.bis) ✅ Agrégations sociales bornées aux sondages affichés
+    // 6.bis) Agrégations sociales
     let socialCounts: Array<{
       survey_id: number;
       likes_count: number;
@@ -137,31 +141,30 @@ export class PanelistSurveysService {
       shares_count: number;
     }> = [];
 
-    const ids = surveys.map(s => s.id);
+    const ids = surveys.map((s) => s.id);
     if (ids.length > 0) {
-      // Prisma.join pour éviter l'injection et générer (1,2,3)
       const inList = Prisma.join(ids);
 
-      socialCounts = await this.prisma.$queryRaw<Array<{
-        survey_id: number;
-        likes_count: bigint;
-        comments_count: bigint;
-        shares_count: bigint;
-      }>>`
+      socialCounts = await this.prisma.$queryRaw<
+        Array<{
+          survey_id: number;
+          likes_count: bigint;
+          comments_count: bigint;
+          shares_count: bigint;
+        }>
+      >`
         WITH survey_comments AS (
-          -- A) commentaires au niveau survey
           SELECT c.id, c.target_id AS survey_id
           FROM comments c
           WHERE c.target_type = 'survey'
 
           UNION ALL
 
-          -- B) commentaires au niveau user_survey, remontés au survey parent
           SELECT c2.id, us.survey_id
           FROM comments c2
-          JOIN user_surveys us
-            ON c2.target_type = 'survey'
-           AND c2.target_id   = us.id
+                 JOIN user_surveys us
+                      ON c2.target_type = 'survey'
+                        AND c2.target_id   = us.id
         )
         SELECT
           s.id AS survey_id,
@@ -169,42 +172,42 @@ export class PanelistSurveysService {
           COALESCE(COUNT(DISTINCT sc.id), 0)::int AS comments_count,
           COALESCE(COUNT(DISTINCT sh.id), 0)::int AS shares_count
         FROM surveys s
-        LEFT JOIN likes   l  ON l.target_id = s.id AND l.target_type = 'survey'
-        LEFT JOIN survey_comments sc ON sc.survey_id = s.id
-        LEFT JOIN shares  sh ON sh.target_id = s.id AND sh.target_type = 'survey'
+               LEFT JOIN likes   l  ON l.target_id = s.id AND l.target_type = 'survey'
+               LEFT JOIN survey_comments sc ON sc.survey_id = s.id
+               LEFT JOIN shares  sh ON sh.target_id = s.id AND sh.target_type = 'survey'
         WHERE s.id IN (${inList})
         GROUP BY s.id
-      `.then(rows =>
-        rows.map(r => ({
+      `.then((rows) =>
+        rows.map((r) => ({
           survey_id: Number(r.survey_id),
           likes_count: Number(r.likes_count),
           comments_count: Number(r.comments_count),
           shares_count: Number(r.shares_count),
-        }))
+        })),
       );
     }
 
-    // 7) ✅ Map des counts sociaux
+    // 7) Map des counts sociaux
     const countsMap = new Map(
-      socialCounts.map(sc => [
+      socialCounts.map((sc) => [
         sc.survey_id,
-        { likes: sc.likes_count, comments: sc.comments_count, shares: sc.shares_count }
-      ])
+        { likes: sc.likes_count, comments: sc.comments_count, shares: sc.shares_count },
+      ]),
     );
 
-    // 8) ✅ Enrichir les surveys avec les counts sociaux
-    const surveysWithCounts = surveys.map(survey => {
+    // 8) Enrichir les surveys avec les counts sociaux
+    const surveysWithCounts = surveys.map((survey) => {
       const counts = countsMap.get(survey.id) || { likes: 0, comments: 0, shares: 0 };
       return {
         ...survey,
         _count: {
           ...survey._count,
-          ...counts, // ajoute likes/comments/shares
+          ...counts,
         },
       };
     });
 
-    // 9) ✅ Éligibilité + enrichissement
+    // 9) Éligibilité + enrichissement
     const enriched = surveysWithCounts
       .map((survey) => {
         const us = userSurveysMap.get(survey.id);
@@ -239,7 +242,15 @@ export class PanelistSurveysService {
       })
       .filter((s): s is NonNullable<typeof s> => !!s);
 
-    // 10) Filtrage par statut
+    // ✅ 10) NOUVEAU : Calculer les compteurs GLOBAUX avant le filtrage par statut
+    const globalCounts = {
+      all: enriched.length,
+      available: enriched.filter((s) => s.my_status === 'none').length,
+      in_progress: enriched.filter((s) => s.my_status === 'in_progress').length,
+      completed: enriched.filter((s) => s.my_status === 'completed').length,
+    };
+
+    // 11) Filtrage par statut
     let filtered = enriched;
     if (status && status !== 'all') {
       filtered = enriched.filter((s) => {
@@ -248,11 +259,11 @@ export class PanelistSurveysService {
       });
     }
 
-    // 11) Pagination finale
+    // 12) Pagination finale
     const totalFiltered = filtered.length;
     const paged = filtered.slice(0, limit);
 
-    // 12) Stats
+    // 13) Stats (basées sur les sondages filtrés, pour rétro-compatibilité)
     const stats = {
       available: filtered.filter((s) => s.my_status === 'none').length,
       in_progress: filtered.filter((s) => s.my_status === 'in_progress').length,
@@ -262,7 +273,7 @@ export class PanelistSurveysService {
         .reduce((sum, s) => sum + (s.points_reward ?? 0), 0),
     };
 
-    // 13) Retour
+    // 14) Retour avec les compteurs globaux
     return {
       data: paged,
       pagination: {
@@ -273,6 +284,8 @@ export class PanelistSurveysService {
         hasMore: totalFiltered > page * limit,
         totalActive,
       },
+      // ✅ NOUVEAU : Compteurs globaux pour les onglets
+      counts: globalCounts,
       meta: {
         userStats: stats,
         filters_applied: { search: !!search, status, sort, order },
@@ -281,7 +294,7 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // DETAIL - CORRIGÉ
+  // DETAIL - INCHANGÉ
   // ========================================================
   async getSurveyForPanelist(surveyId: number, userId: number) {
     const [survey, userSurvey, user, completedCount] = await this.prisma.$transaction([
@@ -292,7 +305,6 @@ export class PanelistSurveysService {
       this.prisma.userSurvey.findUnique({
         where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
       }),
-      // ✅ User avec toutes les relations
       this.prisma.user.findUnique({
         where: { id: userId },
         select: {
@@ -303,7 +315,7 @@ export class PanelistSurveysService {
           city: true,
           gender: true,
           birth_date: true,
-          level: true,  // ✅ AJOUTER CETTE LIGNE
+          level: true,
           profession_id: true,
           profession: { select: { key: true } },
           education_level_id: true,
@@ -334,9 +346,7 @@ export class PanelistSurveysService {
 
     const raw = userSurvey?.status || 'available';
     const my_status =
-      raw === 'available' || raw === 'abandoned'
-        ? 'none'
-        : (raw as 'in_progress' | 'completed');
+      raw === 'available' || raw === 'abandoned' ? 'none' : (raw as 'in_progress' | 'completed');
 
     return {
       ...survey,
@@ -351,7 +361,7 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // ACTIONS (inchangées, déjà correctes)
+  // ACTIONS
   // ========================================================
   async startSurvey(surveyId: number, userId: number, payload: any) {
     const survey = await this.prisma.survey.findUnique({
@@ -404,13 +414,10 @@ export class PanelistSurveysService {
     return userSurvey;
   }
 
-// ========================================================
-  // ✅ MÉTHODE CORRIGÉE - completeSurvey
-  // ========================================================
   async completeSurvey(surveyId: number, userId: number, payload: any) {
     const userSurvey = await this.prisma.userSurvey.findUnique({
       where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
-      include: { survey: true }
+      include: { survey: true },
     });
 
     if (!userSurvey) throw new Error('Survey not started');
@@ -418,8 +425,8 @@ export class PanelistSurveysService {
       throw new Error('Survey already completed');
     }
 
-    const durationSeconds = payload.time_spent ||
-      Math.floor((Date.now() - userSurvey.started_at.getTime()) / 1000);
+    const durationSeconds =
+      payload.time_spent || Math.floor((Date.now() - userSurvey.started_at.getTime()) / 1000);
 
     // 1️⃣ Marquer le sondage comme complété
     const completed = await this.prisma.userSurvey.update({
@@ -435,19 +442,10 @@ export class PanelistSurveysService {
       },
     });
 
-    // 2️⃣ ✅ UTILISER rewardsService au lieu de mettre à jour directement
-    // Ceci va :
-    // - Ajouter l'XP
-    // - Calculer le nouveau niveau automatiquement
-    // - Créer la transaction XP
-    // - Débloquer les badges si level up
-    const rewards = await this.rewardsService.awardSurveyCompletion(
-      userId,
-      surveyId,
-      1.0 // completionQuality = 100%
-    );
+    // 2️⃣ Utiliser rewardsService pour XP et niveau
+    const rewards = await this.rewardsService.awardSurveyCompletion(userId, surveyId, 1.0);
 
-    // 3️⃣ Ajouter les points (séparément car rewards ne gère que l'XP)
+    // 3️⃣ Ajouter les points
     await this.prisma.user.update({
       where: { id: userId },
       data: {
@@ -456,7 +454,7 @@ export class PanelistSurveysService {
       },
     });
 
-    // 4️⃣ Retourner la réponse complétée + les récompenses
+    // 4️⃣ Retourner la réponse
     return {
       ...completed,
       rewards: {
@@ -468,7 +466,6 @@ export class PanelistSurveysService {
       },
     };
   }
-
 
   async getMyResponse(surveyId: number, userId: number) {
     return this.prisma.userSurvey.findUnique({
@@ -496,16 +493,11 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // HELPERS - CORRIGÉS
+  // HELPERS
   // ========================================================
-  private checkEligibility(
-    targetCriteria: any,
-    user: any,
-    userAge: number | null
-  ): boolean {
+  private checkEligibility(targetCriteria: any, user: any, userAge: number | null): boolean {
     if (!targetCriteria || Object.keys(targetCriteria).length === 0) return true;
 
-    // ✅ FILTRES DÉMOGRAPHIQUES
     const demo = targetCriteria.demographic_filters;
     if (demo) {
       if (demo.countries?.length && user.country_id) {
@@ -535,26 +527,14 @@ export class PanelistSurveysService {
       }
     }
 
-    // ✅ CORRECTION : behavioral_filters depuis targetCriteria
-    const behavioral = targetCriteria.behavioral_filters;  // ← CORRIGÉ !
+    const behavioral = targetCriteria.behavioral_filters;
     if (behavioral) {
-      // Niveau minimum
       if (behavioral.min_level !== undefined && behavioral.min_level !== null) {
-        if (user.level < behavioral.min_level) {
-          console.log(`❌ Panelist - Niveau trop bas:`, user.level, '<', behavioral.min_level);
-          return false;
-        }
+        if (user.level < behavioral.min_level) return false;
       }
-
-      // Niveau maximum
       if (behavioral.max_level !== undefined && behavioral.max_level !== null) {
-        if (user.level > behavioral.max_level) {
-          console.log(`❌ Panelist - Niveau trop élevé:`, user.level, '>', behavioral.max_level);
-          return false;
-        }
+        if (user.level > behavioral.max_level) return false;
       }
-
-      console.log(`✅ Panelist - Niveau OK:`, user.level);
     }
 
     return true;
@@ -563,10 +543,14 @@ export class PanelistSurveysService {
   private getOrderBy(sort: ListSort, order: ListOrder): Prisma.SurveyOrderByWithRelationInput {
     const dir = order as Prisma.SortOrder;
     switch (sort) {
-      case 'reward':   return { points_reward: dir };
-      case 'duration': return { estimated_duration: dir };
-      case 'popular':  return { view_count: dir };
-      default:         return { published_at: dir };
+      case 'reward':
+        return { points_reward: dir };
+      case 'duration':
+        return { estimated_duration: dir };
+      case 'popular':
+        return { view_count: dir };
+      default:
+        return { published_at: dir };
     }
   }
 
