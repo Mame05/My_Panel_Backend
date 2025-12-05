@@ -186,32 +186,134 @@ export class PanelistDashboardService {
     }));
   }
 
-  // ✅ CORRIGÉ - Vérifier les IDs au lieu des relations
+  /**
+   * Calculer le pourcentage de complétion du profil
+   * Total: 9 critères = 100%
+   */
   private calculateProfileCompletion(user: any): number {
     if (!user) return 0;
 
     let completed = 0;
-    const total = 8;
+    const total = 9; // ✅ Passé de 8 à 9 avec l'avatar
 
-    // Vérifications booléennes
-    if (user.email_verified) completed++;              // 1/8 = 12.5%
-    if (user.phone_verified) completed++;              // 2/8 = 25%
+    // ============================================
+    // 1. Vérifications de compte (2 critères)
+    // ============================================
+    if (user.email_verified) completed++;              // 1/9 ≈ 11%
+    if (user.phone_verified) completed++;              // 2/9 ≈ 22%
 
-    // Informations démographiques
-    if (user.gender) completed++;                      // 3/8 = 37.5%
-    if (user.birth_date) completed++;                  // 4/8 = 50%
-    if (user.country_id) completed++;                  // 5/8 = 62.5%
+    // ============================================
+    // 2. Informations personnelles (3 critères)
+    // ============================================
+    if (user.gender) completed++;                      // 3/9 ≈ 33%
+    if (user.birth_date) completed++;                  // 4/9 ≈ 44%
 
-    // ✅ CORRIGÉ : Vérifier city_id au lieu de city (champ texte)
-    if (user.city_id) completed++;                     // 6/8 = 75%
+    // ✅ NOUVEAU : Photo de profil
+    if (user.avatar_url) completed++;                  // 5/9 ≈ 56%
 
-    // ✅ CORRIGÉ : Vérifier profession_id au lieu de profession (relation)
-    if (user.profession_id) completed++;               // 7/8 = 87.5%
+    // ============================================
+    // 3. Localisation (2 critères)
+    // ============================================
+    if (user.country_id) completed++;                  // 6/9 ≈ 67%
+    if (user.city_id) completed++;                     // 7/9 ≈ 78%
 
-    // ✅ CORRIGÉ : Vérifier education_level_id au lieu de education_level (relation)
-    if (user.education_level_id) completed++;          // 8/8 = 100%
+    // ============================================
+    // 4. Informations professionnelles (2 critères)
+    // ============================================
+    if (user.profession_id) completed++;               // 8/9 ≈ 89%
+    if (user.education_level_id) completed++;          // 9/9 = 100%
 
     return Math.round((completed / total) * 100);
+  }
+
+  /**
+   * ✅ NOUVEAU : Obtenir le détail de la complétion du profil
+   * Utile pour afficher quels éléments manquent
+   */
+  getProfileCompletionDetails(user: any): {
+    percentage: number;
+    completed: number;
+    total: number;
+    missing: string[];
+    items: Array<{ key: string; label: string; completed: boolean; icon: string }>;
+  } {
+    if (!user) {
+      return {
+        percentage: 0,
+        completed: 0,
+        total: 9,
+        missing: [],
+        items: []
+      };
+    }
+
+    const items = [
+      {
+        key: 'email_verified',
+        label: 'Email vérifié',
+        completed: !!user.email_verified,
+        icon: 'email'
+      },
+      {
+        key: 'phone_verified',
+        label: 'Téléphone vérifié',
+        completed: !!user.phone_verified,
+        icon: 'phone'
+      },
+      {
+        key: 'gender',
+        label: 'Genre',
+        completed: !!user.gender,
+        icon: 'wc'
+      },
+      {
+        key: 'birth_date',
+        label: 'Date de naissance',
+        completed: !!user.birth_date,
+        icon: 'cake'
+      },
+      {
+        key: 'avatar_url',
+        label: 'Photo de profil',
+        completed: !!user.avatar_url,
+        icon: 'photo_camera'
+      },
+      {
+        key: 'country_id',
+        label: 'Pays',
+        completed: !!user.country_id,
+        icon: 'public'
+      },
+      {
+        key: 'city_id',
+        label: 'Ville',
+        completed: !!user.city_id,
+        icon: 'location_city'
+      },
+      {
+        key: 'profession_id',
+        label: 'Profession',
+        completed: !!user.profession_id,
+        icon: 'work'
+      },
+      {
+        key: 'education_level_id',
+        label: 'Niveau d\'éducation',
+        completed: !!user.education_level_id,
+        icon: 'school'
+      }
+    ];
+
+    const completedCount = items.filter(item => item.completed).length;
+    const missing = items.filter(item => !item.completed).map(item => item.label);
+
+    return {
+      percentage: Math.round((completedCount / items.length) * 100),
+      completed: completedCount,
+      total: items.length,
+      missing,
+      items
+    };
   }
 
   private async getUserBadgesCount(userId: number): Promise<number> {
@@ -333,19 +435,19 @@ export class PanelistDashboardService {
          AND c2.target_id = us.id
         WHERE us.survey_id IN (${inList})
       )
-      SELECT 
+      SELECT
         s.id AS survey_id,
         COALESCE(COUNT(DISTINCT l.id), 0)::int  AS likes_count,
         COALESCE(COUNT(DISTINCT sc.id), 0)::int AS comments_count,
         COALESCE(COUNT(DISTINCT sh.id), 0)::int AS shares_count
       FROM surveys s
-      LEFT JOIN likes l 
-        ON l.target_id = s.id 
+      LEFT JOIN likes l
+        ON l.target_id = s.id
        AND l.target_type = 'survey'
-      LEFT JOIN survey_comments sc 
+      LEFT JOIN survey_comments sc
         ON sc.survey_id = s.id
-      LEFT JOIN shares sh 
-        ON sh.target_id = s.id 
+      LEFT JOIN shares sh
+        ON sh.target_id = s.id
        AND sh.target_type = 'survey'
       WHERE s.id IN (${inList})
       GROUP BY s.id

@@ -15,6 +15,7 @@ import { PanelistSurveysController } from './panelist-surveys.controller';
 import { PanelistSurveysService } from './panelist-surveys.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { CrossExportService } from './services/cross-export.service';
+import { PanelistMatrixExportService } from './services/panelist-matrix-export.service';
 
 @Module({
   imports: [
@@ -24,7 +25,7 @@ import { CrossExportService } from './services/cross-export.service';
     CloudinaryModule,
   ],
   controllers: [SurveysController, PanelistSurveysController],
-  providers: [SurveysService, PanelistSurveysService, CrossExportService  ],
+  providers: [SurveysService, PanelistSurveysService, CrossExportService, PanelistMatrixExportService  ],
   exports: [SurveysService, PanelistSurveysService],     // Exporter le service pour usage dans d'autres modules
 })
 export class SurveysModule {}

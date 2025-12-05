@@ -64,7 +64,7 @@ export class AdminAnalysisController {
   @ApiOperation({
     summary: 'Générer des analyses via ChatGPT',
     description: `Génère automatiquement ou manuellement des analyses de sondage avec ChatGPT.
-    
+
 Mode AUTO:
 - Sélectionne automatiquement les meilleures questions
 - Génère N analyses avec des styles variés
@@ -124,7 +124,7 @@ Mode MANUEL:
   @ApiOperation({
     summary: 'Lister toutes les analyses',
     description: `Récupère toutes les analyses (publiées et brouillons) avec filtres et pagination.
-    
+
 Filtres disponibles:
 - search: Recherche dans titre, contenu ou titre du sondage
 - surveyId: Filtrer par sondage
@@ -143,14 +143,9 @@ Filtres disponibles:
     status: 403,
     description: 'Permissions insuffisantes'
   })
-  async findAll(
-    @Query(ValidationPipe) filters: AnalysisFiltersDto
-  ): Promise<AnalysisListResponseDto> {
-    // Admin peut voir toutes les analyses (publiées et brouillons)
-    return this.analysisService.findAll({
-      ...filters,
-      isPublished: undefined // Voir tout
-    });
+  async findAll(@Query(ValidationPipe) filters: AnalysisFiltersDto) {
+    console.log('📥 Filtres reçus:', filters);
+    return this.analysisService.findAll(filters);
   }
 
   @Get('stats')
@@ -158,7 +153,7 @@ Filtres disponibles:
   @ApiOperation({
     summary: 'Statistiques des analyses',
     description: `Récupère les statistiques globales ou par sondage:
-    
+
 Métriques:
 - Total d'analyses
 - Nombre publiées / brouillons
@@ -238,7 +233,7 @@ Métriques:
   @ApiOperation({
     summary: 'Modifier une analyse',
     description: `Met à jour le titre, contenu ou statut de publication d'une analyse.
-    
+
 Note: Si vous passez isPublished de false à true, la date de publication sera automatiquement définie.`
   })
   @ApiParam({
@@ -272,7 +267,7 @@ Note: Si vous passez isPublished de false à true, la date de publication sera a
   @ApiOperation({
     summary: 'Supprimer une analyse',
     description: `Supprime définitivement une analyse.
-    
+
 ⚠️ ATTENTION: Cette action est irréversible. L'analyse et toutes ses interactions (likes, commentaires) seront perdues.`
   })
   @ApiParam({
@@ -307,7 +302,7 @@ Note: Si vous passez isPublished de false à true, la date de publication sera a
   @ApiOperation({
     summary: 'Publier une analyse',
     description: `Rend une analyse visible aux panélistes sur le feed public.
-    
+
 La date de publication (published_at) sera automatiquement définie à la première publication.`
   })
   @ApiParam({
@@ -339,7 +334,7 @@ La date de publication (published_at) sera automatiquement définie à la premi�
   @ApiOperation({
     summary: 'Dépublier une analyse',
     description: `Masque une analyse du feed public des panélistes.
-    
+
 L'analyse redevient un brouillon et n'est plus visible que par les admins/modérateurs.`
   })
   @ApiParam({
@@ -469,7 +464,7 @@ L'analyse redevient un brouillon et n'est plus visible que par les admins/modér
   @ApiOperation({
     summary: 'Recalculer les scores',
     description: `Force le recalcul immédiat des scores de popularité et trending de toutes les analyses.
-    
+
 Note: Cette opération est normalement exécutée automatiquement toutes les heures par un CRON job.
 Utilisez cet endpoint uniquement pour un recalcul manuel immédiat.`
   })

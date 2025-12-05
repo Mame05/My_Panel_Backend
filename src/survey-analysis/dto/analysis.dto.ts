@@ -13,7 +13,7 @@ import {
   ArrayMaxSize
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 
 // ================================================================
 // ENUMS
@@ -76,7 +76,7 @@ export class GenerateAnalysisDto {
     enum: AnalysisMode,
     default: AnalysisMode.AUTO,
     description: `Mode de génération des analyses:
-    
+
 - **auto**: Sélection automatique des meilleures questions, génération intelligente avec styles variés
 - **manual**: Contrôle total sur les questions, type d'insight, style et variable de croisement`,
     example: AnalysisMode.AUTO
@@ -91,9 +91,9 @@ export class GenerateAnalysisDto {
   @ApiPropertyOptional({
     type: [String],  // ✅ CHANGÉ: String au lieu de Number
     description: `Names des questions à analyser (mode manuel uniquement).
-    
+
 ⚠️ IMPORTANT: Utilisez les "name" des questions SurveyJS (strings), pas des IDs numériques.
-    
+
 Exemples: ["satisfaction", "age_group", "preferred_features"]
 
 Obligatoire en mode manuel. Ignoré en mode auto.`,
@@ -112,7 +112,7 @@ Obligatoire en mode manuel. Ignoré en mode auto.`,
   @ApiPropertyOptional({
     enum: InsightType,
     description: `Type d'insight à générer (mode manuel uniquement):
-    
+
 - **simple**: Aperçu concis et direct des résultats
 - **comparative**: Compare les différentes catégories pour faire ressortir les différences
 - **sorted**: Ordonne les catégories par importance/fréquence
@@ -129,7 +129,7 @@ Obligatoire en mode manuel. Ignoré en mode auto.`,
   @ApiPropertyOptional({
     enum: CommentStyle,
     description: `Style de commentaire (mode manuel uniquement):
-    
+
 - **serious**: Ton sérieux et factuel
 - **fun**: Ton amusant et léger
 - **neutral**: Ton neutre et objectif
@@ -146,7 +146,7 @@ Obligatoire en mode manuel. Ignoré en mode auto.`,
   @ApiPropertyOptional({
     enum: CrossVariable,
     description: `Variable de croisement pour analyses comparatives (mode manuel uniquement):
-    
+
 - **none**: Aucun croisement (analyse globale)
 - **gender**: Comparaison par genre
 - **country**: Comparaison par pays
@@ -168,7 +168,7 @@ Obligatoire en mode manuel. Ignoré en mode auto.`,
 
   @ApiPropertyOptional({
     description: `Nombre maximum de réponses uniques par question (mode auto uniquement).
-    
+
 Les questions avec plus de réponses uniques seront automatiquement filtrées.
 Valeur recommandée: 15 pour des insights pertinents.`,
     default: 15,  // ✅ CHANGÉ: 15 au lieu de 6
@@ -186,7 +186,7 @@ Valeur recommandée: 15 pour des insights pertinents.`,
 
   @ApiPropertyOptional({
     description: `Nombre d'analyses à générer (mode auto uniquement).
-    
+
 Le système générera ce nombre d'analyses avec des styles variés.`,
     default: 3,
     minimum: 1,
@@ -233,7 +233,7 @@ export class UpdateAnalysisDto {
 
   @ApiPropertyOptional({
     description: `Statut de publication:
-    
+
 - **true**: Publier l'analyse (visible par les panélistes)
 - **false**: Dépublier l'analyse (brouillon, visible uniquement par les admins)`,
     example: true
@@ -282,7 +282,7 @@ export class AnalysisFiltersDto {
 
   @ApiPropertyOptional({
     description: `Filtrer par statut de publication:
-    
+
 - **true**: Uniquement les analyses publiées
 - **false**: Uniquement les brouillons
 - **undefined**: Toutes les analyses (admin uniquement)`,
@@ -290,13 +290,17 @@ export class AnalysisFiltersDto {
     example: true
   })
   @IsOptional()
+  @Transform(({ value }) => {
+    if (value === 'true' || value === true) return true;
+    if (value === 'false' || value === false) return false;
+    return undefined;  // Si pas défini, ne pas filtrer
+  })
   @IsBoolean({ message: 'isPublished doit être un booléen' })
-  @Type(() => Boolean)
-  isPublished?: boolean = true;
+  isPublished?: boolean;  // ⚠️ Retirer le = true par défaut pour l'admin
 
   @ApiPropertyOptional({
     description: `Critère de tri:
-    
+
 - **recent**: Les plus récentes d'abord
 - **popular**: Les plus populaires (score de popularité)
 - **trending**: Les plus tendances (dernières 24h)
