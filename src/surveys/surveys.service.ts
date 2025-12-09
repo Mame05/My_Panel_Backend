@@ -9,9 +9,14 @@ import { CloudinaryService } from '../cloudinary/cloudinary.service';
 import { getPerformanceStatus, SurveyEnriched } from './dto/survey-enriched.dto';
 import * as ExcelJS from 'exceljs';
 
+import { XpTenantService } from '../rewards/services/xp-tenant.service';
+import { XpActionType, XpSourceType } from '../rewards/enums/reward.enums';
+import { PointsActionType } from '../rewards/enums/points.enums';
+import { TenantId } from '../tenant/decorators/tenant.decorators';
+
 @Injectable()
 export class SurveysService {
-  constructor(private prisma: PrismaService,  private cloudinaryService: CloudinaryService,) {}
+  constructor(private prisma: PrismaService,  private cloudinaryService: CloudinaryService,  private xpTenantService: XpTenantService,) {}
 
 // ========================================================================================
   // 📋 GESTION DES SONDAGES (CRUD) - CORRIGÉ
@@ -606,7 +611,12 @@ export class SurveysService {
     return existingResponse;
   }
 
-  async completeSurveyResponse(surveyId: number, userId: number, responseDto: CreateSurveyResponseDto) {
+  async completeSurveyResponse(
+    surveyId: number,
+    userId: number,
+    responseDto: CreateSurveyResponseDto,
+    tenantId?: number  // ✅ CORRIGÉ: undefined au lieu de null
+  ) {
     const userSurvey = await this.prisma.userSurvey.findUnique({
       where: {
         user_id_survey_id: {
@@ -650,51 +660,132 @@ export class SurveysService {
         duration_seconds: timeSpent,
         quality_score: qualityScore,
         xp_awarded: userSurvey.survey.xp_reward,
-        points_awarded: userSurvey.survey.points_reward
+        points_awarded: userSurvey.survey.points_reward,
+        tenant_id: tenantId || null
       }
     });
 
-    // ❌ SUPPRIMER COMPLÈTEMENT CE BLOC
-    // NE PAS incrémenter current_participants manuellement
-    // La valeur sera calculée dynamiquement via _count.user_surveys dans findAll() et findOne()
-    // if (userSurvey.status !== 'completed') {
-    //   await this.prisma.survey.update({
-    //     where: { id: surveyId },
-    //     data: {
-    //       current_participants: { increment: 1 }
-    //     }
-    //   });
-    // }
+    // ════════════════════════════════════════════════════════════
+    // ✅ Attribution des récompenses avec types corrects
+    // ════════════════════════════════════════════════════════════
 
-    // Attribuer les récompenses à l'utilisateur avec XpTransaction
-    await Promise.all([
-      // XP Transaction
-      this.prisma.xpTransaction.create({
-        data: {
-          user_id: userId,
-          amount: userSurvey.survey.xp_reward,
-          action_type: 'survey_completed',
-          source_type: 'survey',
-          source_id: surveyId,
-          description: `Sondage "${userSurvey.survey.title}" complété`,
-          metadata: {
-            survey_id: surveyId,
-            quality_score: qualityScore,
-            time_spent: timeSpent
-          }
+    // ✅ CORRIGÉ: Déclarer avec le bon type au lieu de null
+    let xpResult: {
+      xpAwarded: number;
+      newXpTotal: number;
+      leveledUp: boolean;
+      oldLevel: number;
+      newLevel: number;
+      nextLevelXp: number;
+    } | undefined;
+
+    let pointsResult: {
+      pointsAwarded: number;
+      newTotalPoints: number;
+      newAvailablePoints: number;
+    } | undefined;
+
+    if (tenantId) {
+      // ════════════════════════════════════════════════════════
+      // ✅ MODE MULTI-TENANT : Utiliser XpTenantService
+      // ════════════════════════════════════════════════════════
+
+      // 1. Attribuer XP au TenantPanelist
+      xpResult = await this.xpTenantService.awardXp(
+        tenantId,
+        userId,
+        userSurvey.survey.xp_reward,
+        XpActionType.SURVEY_COMPLETION,
+        XpSourceType.SURVEY,
+        surveyId,
+        `Sondage "${userSurvey.survey.title}" complété`,
+        {
+          survey_id: surveyId,
+          quality_score: qualityScore,
+          time_spent: timeSpent
         }
-      }),
+      );
 
-      // Mettre à jour les points et XP de l'utilisateur
-      this.prisma.user.update({
+      // 2. Attribuer Points au TenantPanelist
+      pointsResult = await this.xpTenantService.awardPoints(
+        tenantId,
+        userId,
+        userSurvey.survey.points_reward,
+        PointsActionType.SURVEY_COMPLETION,
+        XpSourceType.SURVEY,
+        surveyId,
+        `Sondage "${userSurvey.survey.title}" complété`,
+        {
+          survey_id: surveyId,
+          quality_score: qualityScore
+        }
+      );
+
+      // 3. Incrémenter le compteur de sondages
+      await this.xpTenantService.incrementSurveysCompleted(tenantId, userId);
+
+    } else {
+      // ════════════════════════════════════════════════════════
+      // ⚠️ MODE LEGACY (sans tenant) : Mettre à jour User global
+      // ════════════════════════════════════════════════════════
+
+      const user = await this.prisma.user.findUnique({
         where: { id: userId },
-        data: {
-          total_points: { increment: userSurvey.survey.points_reward },
-          available_points: { increment: userSurvey.survey.points_reward },
-          xp: { increment: userSurvey.survey.xp_reward }
-        }
-      })
-    ]);
+        select: { xp: true, level: true, total_points: true, available_points: true }
+      });
+
+      const oldLevel = user?.level || 1;
+      const oldXp = user?.xp || 0;
+      const newXp = oldXp + userSurvey.survey.xp_reward;
+      const newLevel = Math.floor(newXp / 100) + 1;
+
+      await Promise.all([
+        // XP Transaction (sans tenant_id)
+        this.prisma.xpTransaction.create({
+          data: {
+            user_id: userId,
+            amount: userSurvey.survey.xp_reward,
+            action_type: 'survey_completed',
+            source_type: 'survey',
+            source_id: surveyId,
+            description: `Sondage "${userSurvey.survey.title}" complété`,
+            metadata: {
+              survey_id: surveyId,
+              quality_score: qualityScore,
+              time_spent: timeSpent
+            }
+          }
+        }),
+
+        // Mettre à jour User global
+        // ✅ CORRIGÉ: Supprimer surveys_completed qui n'existe pas dans le schéma
+        this.prisma.user.update({
+          where: { id: userId },
+          data: {
+            total_points: { increment: userSurvey.survey.points_reward },
+            available_points: { increment: userSurvey.survey.points_reward },
+            xp: { increment: userSurvey.survey.xp_reward },
+            level: newLevel
+          }
+        })
+      ]);
+
+      // Construire le résultat legacy
+      xpResult = {
+        xpAwarded: userSurvey.survey.xp_reward,
+        newXpTotal: newXp,
+        leveledUp: newLevel > oldLevel,
+        oldLevel,
+        newLevel,
+        nextLevelXp: newLevel * 100
+      };
+
+      pointsResult = {
+        pointsAwarded: userSurvey.survey.points_reward,
+        newTotalPoints: (user?.total_points || 0) + userSurvey.survey.points_reward,
+        newAvailablePoints: (user?.available_points || 0) + userSurvey.survey.points_reward
+      };
+    }
 
     // Vérifier et attribuer les badges
     await this.checkAndAwardBadges(userId);
@@ -702,10 +793,17 @@ export class SurveysService {
     return {
       ...completedResponse,
       rewards: {
-        xp: userSurvey.survey.xp_reward,
-        points: userSurvey.survey.points_reward
+        xp: xpResult?.xpAwarded ?? userSurvey.survey.xp_reward,
+        points: pointsResult?.pointsAwarded ?? userSurvey.survey.points_reward,
+        leveledUp: xpResult?.leveledUp ?? false,
+        oldLevel: xpResult?.oldLevel ?? null,
+        newLevel: xpResult?.newLevel ?? null,
+        newXpTotal: xpResult?.newXpTotal ?? null,
+        newTotalPoints: pointsResult?.newTotalPoints ?? null,
+        nextLevelXp: xpResult?.nextLevelXp ?? null
       },
-      quality_score: qualityScore
+      quality_score: qualityScore,
+      tenant_id: tenantId || null
     };
   }
 

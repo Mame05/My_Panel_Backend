@@ -22,6 +22,7 @@ import { PrismaModule } from '../../prisma/prisma.module';
 import { RewardsService } from './services/rewards.service';
 import { CloudinaryModule } from '../cloudinary/cloudinary.module';
 import { XpUtilsService } from './services/xp-utils.service';
+import { XpTenantService } from './services/xp-tenant.service';
 
 @Module({
   imports: [PrismaModule,  CloudinaryModule,],
@@ -43,7 +44,8 @@ import { XpUtilsService } from './services/xp-utils.service';
     ReferralHook,
    // XpAttributionInterceptor,
     DailyLoginMiddleware,
-    XpUtilsService
+    XpUtilsService,
+    XpTenantService
   ],
   exports: [
     // Services exportés pour les autres modules
@@ -54,7 +56,8 @@ import { XpUtilsService } from './services/xp-utils.service';
     // ✅ NOUVEAUX : Hooks exportés
     SurveyCompletionHook,
     ReferralHook,
-    XpUtilsService
+    XpUtilsService,
+    XpTenantService
   ],
 })
 export class RewardsModule implements NestModule {

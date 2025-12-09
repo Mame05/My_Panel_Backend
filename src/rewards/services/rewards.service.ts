@@ -8,7 +8,7 @@ import { RewardCalculatorService } from './reward-calculator.service';
 
 
 
-import { XP_CONFIG_KEYS, XpActionType, XpSourceType } from '../enums/reward.enums';
+import { ACTIVITY_REWARD_CONFIG, XP_CONFIG_KEYS, XpActionType, XpSourceType } from '../enums/reward.enums';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { XpService } from './xp.service';
 import { UserProfileResponseDto } from '../dto/reward.dto';
@@ -536,6 +536,127 @@ export class RewardsService {
       }
     } catch (error) {
       this.logger.error(`Error getting ${type} leaderboard:`, error);
+      throw error;
+    }
+  }
+
+
+
+  /**
+   * 🎮 Attribution récompenses activité (Quiz/Vote/Debate)
+   * Appelée depuis le module Activity
+   */
+  async awardActivityCompletion(
+    userId: number,
+    activityId: number,
+    activityType: 'quiz' | 'vote' | 'debate',
+    score: number = 100,
+    baseXp: number = 0,
+    metadata?: Record<string, any>
+  ): Promise<{
+    xpAwarded: number;
+    finalXp: number;
+    bonusMultiplier: number;
+    leveledUp: boolean;
+    newLevel?: number;
+    badgesUnlocked: any[];
+  }> {
+    try {
+      // 1. Déterminer le type d'action XP
+      const actionTypeMap: Record<string, XpActionType> = {
+        quiz: XpActionType.QUIZ_COMPLETION,
+        vote: XpActionType.VOTE_COMPLETION,
+        debate: XpActionType.DEBATE_COMPLETION,
+      };
+      const actionType = actionTypeMap[activityType];
+
+      // 2. Déterminer le type de source
+      const sourceTypeMap: Record<string, XpSourceType> = {
+        quiz: XpSourceType.QUIZ,
+        vote: XpSourceType.VOTE,
+        debate: XpSourceType.DEBATE,
+      };
+      const sourceType = sourceTypeMap[activityType];
+
+      // 3. Récupérer XP de base depuis config ou utiliser la valeur fournie
+      let xpBase = baseXp;
+      if (xpBase <= 0) {
+        const configKey = `xp_${activityType}_base`;
+        xpBase = await this.configService.getXpValue(configKey) || ACTIVITY_REWARD_CONFIG.DEFAULT_XP[activityType.toUpperCase()];
+      }
+
+      // 4. Calculer le multiplicateur selon le score (uniquement pour quiz)
+      let bonusMultiplier = 1.0;
+      if (activityType === 'quiz') {
+        const thresholds = ACTIVITY_REWARD_CONFIG.SCORE_THRESHOLDS;
+        const multipliers = ACTIVITY_REWARD_CONFIG.SCORE_MULTIPLIERS;
+
+        if (score >= thresholds.PERFECT) {
+          bonusMultiplier = multipliers.PERFECT;
+        } else if (score >= thresholds.EXCELLENT) {
+          bonusMultiplier = multipliers.EXCELLENT;
+        } else if (score >= thresholds.GOOD) {
+          bonusMultiplier = multipliers.GOOD;
+        } else if (score >= thresholds.AVERAGE) {
+          bonusMultiplier = multipliers.AVERAGE;
+        } else {
+          bonusMultiplier = multipliers.POOR;
+        }
+      }
+
+      // 5. Calculer XP final
+      const finalXp = Math.round(xpBase * bonusMultiplier);
+
+      // 6. Attribuer XP via XpService
+      const xpResult = await this.xpService.awardXp(
+        userId,
+        finalXp,
+        actionType,
+        sourceType,
+        activityId,
+        `${activityType.charAt(0).toUpperCase() + activityType.slice(1)} terminé${score < 100 ? ` (score: ${score}%)` : ''}`,
+        {
+          activityId,
+          activityType,
+          score,
+          baseXp: xpBase,
+          bonusMultiplier,
+          ...metadata,
+        }
+      );
+
+      // 7. Vérifier déblocage badges si level up
+      let badgesUnlocked: Array<{
+        id: number;
+        name: string;
+        description: string;
+        icon: string;
+        rarity: string;
+        xpRequired: number;
+        earnedAt: Date;
+      }> = [];
+
+      if (xpResult.leveledUp) {
+        const badgeResult = await this.badgesService.checkAndUnlockBadges(userId);
+        badgesUnlocked = badgeResult.newBadges;
+      }
+
+      this.logger.log(
+        `Activity completion: User ${userId} earned ${finalXp} XP for ${activityType} ` +
+        `(score: ${score}%, multiplier: ${bonusMultiplier}x) ` +
+        `${xpResult.leveledUp ? '🎉 LEVEL UP!' : ''}`
+      );
+
+      return {
+        xpAwarded: xpBase,
+        finalXp,
+        bonusMultiplier,
+        leveledUp: xpResult.leveledUp,
+        newLevel: xpResult.newLevel,
+        badgesUnlocked,
+      };
+    } catch (error) {
+      this.logger.error(`Error awarding activity completion for user ${userId}:`, error);
       throw error;
     }
   }

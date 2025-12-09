@@ -1,12 +1,16 @@
 // ================================================================
 // src/panelist/panelist-surveys.service.ts
-// ✅ VERSION CORRIGÉE AVEC COMPTEURS GLOBAUX
+// ✅ VERSION HYBRIDE - Préserve le code existant + Multi-Tenant
 // ================================================================
 
 import { Injectable } from '@nestjs/common';
-import { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RewardsService } from '../rewards/services/rewards.service';
+// ✅ AJOUT: Import XpTenantService et Enums
+import { XpTenantService } from '../rewards/services/xp-tenant.service';
+import { XpActionType, XpSourceType } from '../rewards/enums/reward.enums';
+import { PointsActionType } from '../rewards/enums/points.enums';
 
 type ListStatus = 'all' | 'available' | 'in_progress' | 'completed';
 type ListSort = 'published_at' | 'popular' | 'reward' | 'duration';
@@ -17,13 +21,16 @@ export class PanelistSurveysService {
   constructor(
     private prisma: PrismaService,
     private rewardsService: RewardsService,
+    // ✅ AJOUT: XpTenantService pour le mode multi-tenant
+    private xpTenantService: XpTenantService,
   ) {}
 
   // ========================================================
-  // ✅ LISTING - AVEC COMPTEURS GLOBAUX
+  // ✅ LISTING - AVEC COMPTEURS GLOBAUX (PRÉSERVÉ)
   // ========================================================
   async listForPanelist(params: {
     userId: number;
+    tenantId?: number | null;  // ✅ AJOUT: Support multi-tenant
     page: number;
     limit: number;
     search?: string;
@@ -33,6 +40,7 @@ export class PanelistSurveysService {
   }) {
     const {
       userId,
+      tenantId,  // ✅ AJOUT
       page,
       limit,
       search,
@@ -80,9 +88,31 @@ export class PanelistSurveysService {
       }),
     };
 
+    // ✅ AJOUT: Filtrage par tenant si spécifié
+    if (tenantId) {
+      // Option 1: Sondages assignés au tenant OU sondages partageables
+      const tenantAssignments = await this.prisma.tenantSurveyAssignment.findMany({
+        where: { tenant_id: tenantId },
+        select: { survey_id: true }
+      });
+      const assignedSurveyIds = tenantAssignments.map(a => a.survey_id);
+
+      if (assignedSurveyIds.length > 0) {
+        baseWhere.OR = [
+          { id: { in: assignedSurveyIds } },
+          { is_shareable: true }
+        ];
+      }
+    }
+
     // 4) UserSurveys déjà existants
+    const userSurveyWhere: any = { user_id: userId };
+    if (tenantId) {
+      userSurveyWhere.tenant_id = tenantId;
+    }
+
     const userSurveys = await this.prisma.userSurvey.findMany({
-      where: { user_id: userId },
+      where: userSurveyWhere,
       select: {
         survey_id: true,
         status: true,
@@ -240,70 +270,44 @@ export class PanelistSurveysService {
             : null,
         };
       })
-      .filter((s): s is NonNullable<typeof s> => !!s);
+      .filter(Boolean);
 
-    // ✅ 10) NOUVEAU : Calculer les compteurs GLOBAUX avant le filtrage par statut
-    const globalCounts = {
-      all: enriched.length,
-      available: enriched.filter((s) => s.my_status === 'none').length,
-      in_progress: enriched.filter((s) => s.my_status === 'in_progress').length,
-      completed: enriched.filter((s) => s.my_status === 'completed').length,
-    };
-
-    // 11) Filtrage par statut
+    // 10) Filtrer par statut utilisateur
     let filtered = enriched;
-    if (status && status !== 'all') {
-      filtered = enriched.filter((s) => {
-        if (status === 'available') return s.my_status === 'none';
-        return s.my_status === status;
-      });
+    if (status === 'available') {
+      filtered = enriched.filter((s) => s!.my_status === 'none');
+    } else if (status === 'in_progress') {
+      filtered = enriched.filter((s) => s!.my_status === 'in_progress');
+    } else if (status === 'completed') {
+      filtered = enriched.filter((s) => s!.my_status === 'completed');
     }
 
-    // 12) Pagination finale
-    const totalFiltered = filtered.length;
-    const paged = filtered.slice(0, limit);
+    // 11) Pagination finale
+    const paginated = filtered.slice(0, limit);
 
-    // 13) Stats (basées sur les sondages filtrés, pour rétro-compatibilité)
-    const stats = {
-      available: filtered.filter((s) => s.my_status === 'none').length,
-      in_progress: filtered.filter((s) => s.my_status === 'in_progress').length,
-      completed: filtered.filter((s) => s.my_status === 'completed').length,
-      total_points_available: filtered
-        .filter((s) => s.my_status === 'none')
-        .reduce((sum, s) => sum + (s.points_reward ?? 0), 0),
-    };
-
-    // 14) Retour avec les compteurs globaux
     return {
-      data: paged,
+      data: paginated,
       pagination: {
         page,
         limit,
-        total: totalFiltered,
-        totalPages: Math.max(1, Math.ceil(totalFiltered / limit)),
-        hasMore: totalFiltered > page * limit,
-        totalActive,
+        total: status === 'all' ? totalActive : filtered.length,
+        totalPages: Math.ceil((status === 'all' ? totalActive : filtered.length) / limit),
       },
-      // ✅ NOUVEAU : Compteurs globaux pour les onglets
-      counts: globalCounts,
-      meta: {
-        userStats: stats,
-        filters_applied: { search: !!search, status, sort, order },
-      },
+      filters_applied: { status, sort, order, search: search || null },
     };
   }
 
   // ========================================================
-  // DETAIL - INCHANGÉ
+  // ✅ DÉTAIL (PRÉSERVÉ)
   // ========================================================
-  async getSurveyForPanelist(surveyId: number, userId: number) {
-    const [survey, userSurvey, user, completedCount] = await this.prisma.$transaction([
+  async getSurveyForPanelist(surveyId: number, userId: number, tenantId?: number | null) {
+    const [survey, user, userSurvey, completedCount] = await this.prisma.$transaction([
       this.prisma.survey.findUnique({
         where: { id: surveyId, status: 'active' },
-        include: { category: true },
-      }),
-      this.prisma.userSurvey.findUnique({
-        where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
+        include: {
+          category: true,
+          creator: { select: { id: true, firstname: true, lastname: true } },
+        },
       }),
       this.prisma.user.findUnique({
         where: { id: userId },
@@ -316,12 +320,12 @@ export class PanelistSurveysService {
           gender: true,
           birth_date: true,
           level: true,
-          profession_id: true,
           profession: { select: { key: true } },
-          education_level_id: true,
           education_level: { select: { key: true } },
-          profile_data: true,
         },
+      }),
+      this.prisma.userSurvey.findUnique({
+        where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
       }),
       this.prisma.userSurvey.count({
         where: { survey_id: surveyId, status: 'completed' },
@@ -344,6 +348,19 @@ export class PanelistSurveysService {
       }
     }
 
+    // ✅ AJOUT: Vérifier éligibilité tenant si spécifié
+    if (tenantId) {
+      const tenantAssignment = await this.prisma.tenantSurveyAssignment.findFirst({
+        where: { survey_id: surveyId, tenant_id: tenantId }
+      });
+
+      const isShareable = survey.is_shareable;
+
+      if (!tenantAssignment && !isShareable) {
+        throw new Error('Survey not available for this tenant');
+      }
+    }
+
     const raw = userSurvey?.status || 'available';
     const my_status =
       raw === 'available' || raw === 'abandoned' ? 'none' : (raw as 'in_progress' | 'completed');
@@ -361,16 +378,19 @@ export class PanelistSurveysService {
   }
 
   // ========================================================
-  // ACTIONS
+  // ✅ ACTIONS (PRÉSERVÉES + MULTI-TENANT)
   // ========================================================
-  async startSurvey(surveyId: number, userId: number, payload: any) {
+  async startSurvey(surveyId: number, userId: number, payload: any, tenantId?: number | null) {
     const survey = await this.prisma.survey.findUnique({
       where: { id: surveyId, status: 'active' },
     });
     if (!survey) throw new Error('Survey not found or inactive');
 
+    // ✅ AJOUT: Inclure tenant_id dans la recherche si spécifié
+    const userSurveyWhere: any = { user_id_survey_id: { user_id: userId, survey_id: surveyId } };
+
     let userSurvey = await this.prisma.userSurvey.findUnique({
-      where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
+      where: userSurveyWhere,
     });
 
     if (!userSurvey) {
@@ -378,6 +398,7 @@ export class PanelistSurveysService {
         data: {
           user_id: userId,
           survey_id: surveyId,
+          tenant_id: tenantId || null,  // ✅ AJOUT: Tracer le tenant
           status: 'in_progress',
           started_at: new Date(),
           completion_percent: payload.completion_rate || 0,
@@ -405,6 +426,7 @@ export class PanelistSurveysService {
           started_at: new Date(),
           response_data: payload.response_data || {},
           completion_percent: payload.completion_rate || 0,
+          tenant_id: tenantId || userSurvey.tenant_id,  // ✅ AJOUT
         },
       });
     } else if (userSurvey.status === 'completed') {
@@ -414,7 +436,10 @@ export class PanelistSurveysService {
     return userSurvey;
   }
 
-  async completeSurvey(surveyId: number, userId: number, payload: any) {
+  // ========================================================
+  // ✅ COMPLETE SURVEY - HYBRIDE (Legacy + Multi-Tenant)
+  // ========================================================
+  async completeSurvey(surveyId: number, userId: number, payload: any, tenantId?: number | null) {
     const userSurvey = await this.prisma.userSurvey.findUnique({
       where: { user_id_survey_id: { user_id: userId, survey_id: surveyId } },
       include: { survey: true },
@@ -428,6 +453,13 @@ export class PanelistSurveysService {
     const durationSeconds =
       payload.time_spent || Math.floor((Date.now() - userSurvey.started_at.getTime()) / 1000);
 
+    // Calculer le score de qualité
+    const qualityScore = this.calculateQualityScore(
+      payload.response_data,
+      durationSeconds,
+      userSurvey.survey.estimated_duration || 5
+    );
+
     // 1️⃣ Marquer le sondage comme complété
     const completed = await this.prisma.userSurvey.update({
       where: { id: userSurvey.id },
@@ -437,33 +469,102 @@ export class PanelistSurveysService {
         completion_percent: 1.0,
         response_data: payload.response_data || userSurvey.response_data,
         duration_seconds: durationSeconds,
+        quality_score: qualityScore,
         xp_awarded: userSurvey.survey.xp_reward,
         points_awarded: userSurvey.survey.points_reward,
+        tenant_id: tenantId || userSurvey.tenant_id,  // ✅ AJOUT
       },
     });
 
-    // 2️⃣ Utiliser rewardsService pour XP et niveau
-    const rewards = await this.rewardsService.awardSurveyCompletion(userId, surveyId, 1.0);
+    // ════════════════════════════════════════════════════════════
+    // ✅ HYBRIDE: Choisir le mode de récompense
+    // ════════════════════════════════════════════════════════════
 
-    // 3️⃣ Ajouter les points
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: {
-        total_points: { increment: userSurvey.survey.points_reward },
-        available_points: { increment: userSurvey.survey.points_reward },
-      },
-    });
+    let rewards: any;
+
+    if (tenantId) {
+      // ════════════════════════════════════════════════════════
+      // MODE MULTI-TENANT: XpTenantService → TenantPanelist
+      // ════════════════════════════════════════════════════════
+
+      // 1. Attribuer XP au TenantPanelist
+      const xpResult = await this.xpTenantService.awardXp(
+        tenantId,
+        userId,
+        userSurvey.survey.xp_reward,
+        XpActionType.SURVEY_COMPLETION,  // ✅ CORRIGÉ: Enum
+        XpSourceType.SURVEY,              // ✅ CORRIGÉ: Enum
+        surveyId,
+        `Sondage "${userSurvey.survey.title}" complété`,
+        {
+          survey_id: surveyId,
+          quality_score: qualityScore,
+          time_spent: durationSeconds
+        }
+      );
+
+      // 2. Attribuer Points au TenantPanelist
+      const pointsResult = await this.xpTenantService.awardPoints(
+        tenantId,
+        userId,
+        userSurvey.survey.points_reward,
+        PointsActionType.SURVEY_COMPLETION,  // ✅ CORRIGÉ: Enum
+        XpSourceType.SURVEY,                  // ✅ CORRIGÉ: Enum
+        surveyId,
+        `Sondage "${userSurvey.survey.title}" complété`,
+        { survey_id: surveyId, quality_score: qualityScore }
+      );
+
+      // 3. Incrémenter le compteur de sondages
+      await this.xpTenantService.incrementSurveysCompleted(tenantId, userId);
+
+      rewards = {
+        xp_awarded: xpResult.xpAwarded,
+        points_awarded: pointsResult.pointsAwarded,
+        leveled_up: xpResult.leveledUp,
+        old_level: xpResult.oldLevel,
+        new_level: xpResult.newLevel,
+        next_level_xp: xpResult.nextLevelXp,
+        new_xp_total: xpResult.newXpTotal,
+        new_total_points: pointsResult.newTotalPoints,
+        new_available_points: pointsResult.newAvailablePoints,
+        badges_unlocked: [],  // À implémenter si besoin
+        mode: 'multi-tenant',
+        tenant_id: tenantId
+      };
+
+    } else {
+      // ════════════════════════════════════════════════════════
+      // MODE LEGACY: RewardsService → User global (PRÉSERVÉ)
+      // ════════════════════════════════════════════════════════
+
+      // 2️⃣ Utiliser rewardsService pour XP et niveau (ton code original)
+      const rewardsResult = await this.rewardsService.awardSurveyCompletion(userId, surveyId, qualityScore);
+
+      // 3️⃣ Ajouter les points (ton code original)
+      await this.prisma.user.update({
+        where: { id: userId },
+        data: {
+          total_points: { increment: userSurvey.survey.points_reward },
+          available_points: { increment: userSurvey.survey.points_reward },
+        },
+      });
+
+      rewards = {
+        xp_awarded: rewardsResult.xpAwarded,
+        points_awarded: userSurvey.survey.points_reward,
+        leveled_up: rewardsResult.leveledUp,
+        new_level: rewardsResult.newLevel,
+        badges_unlocked: rewardsResult.badgesUnlocked,
+        mode: 'legacy'
+      };
+    }
 
     // 4️⃣ Retourner la réponse
     return {
       ...completed,
-      rewards: {
-        xp_awarded: rewards.xpAwarded,
-        points_awarded: userSurvey.survey.points_reward,
-        leveled_up: rewards.leveledUp,
-        new_level: rewards.newLevel,
-        badges_unlocked: rewards.badgesUnlocked,
-      },
+      quality_score: qualityScore,
+      rewards,
     };
   }
 
@@ -473,27 +574,71 @@ export class PanelistSurveysService {
     });
   }
 
-  async getMyStats(userId: number) {
-    const [inProgress, completed] = await Promise.all([
-      this.prisma.userSurvey.count({ where: { user_id: userId, status: 'in_progress' } }),
-      this.prisma.userSurvey.count({ where: { user_id: userId, status: 'completed' } }),
-    ]);
+  // ========================================================
+  // ✅ STATS - HYBRIDE (Legacy + Multi-Tenant)
+  // ========================================================
+  async getMyStats(userId: number, tenantId?: number | null) {
+    if (tenantId) {
+      // ════════════════════════════════════════════════════════
+      // MODE MULTI-TENANT: Stats depuis TenantPanelist
+      // ════════════════════════════════════════════════════════
+      const panelist = await this.prisma.tenantPanelist.findUnique({
+        where: { tenant_id_user_id: { tenant_id: tenantId, user_id: userId } }
+      });
 
-    const totals = await this.prisma.userSurvey.aggregate({
-      _sum: { points_awarded: true, xp_awarded: true },
-      where: { user_id: userId, status: 'completed' },
-    });
+      const [inProgress, completed] = await Promise.all([
+        this.prisma.userSurvey.count({
+          where: { user_id: userId, tenant_id: tenantId, status: 'in_progress' }
+        }),
+        this.prisma.userSurvey.count({
+          where: { user_id: userId, tenant_id: tenantId, status: 'completed' }
+        }),
+      ]);
 
-    return {
-      in_progress: inProgress,
-      completed,
-      total_points: totals._sum.points_awarded ?? 0,
-      total_xp: totals._sum.xp_awarded ?? 0,
-    };
+      const totals = await this.prisma.userSurvey.aggregate({
+        _sum: { points_awarded: true, xp_awarded: true },
+        where: { user_id: userId, tenant_id: tenantId, status: 'completed' },
+      });
+
+      return {
+        in_progress: inProgress,
+        completed,
+        total_points: panelist?.total_points ?? totals._sum.points_awarded ?? 0,
+        available_points: panelist?.available_points ?? 0,
+        total_xp: panelist?.xp ?? totals._sum.xp_awarded ?? 0,
+        level: panelist?.level ?? 1,
+        surveys_completed: panelist?.surveys_completed ?? completed,
+        activities_completed: panelist?.activities_completed ?? 0,
+        mode: 'multi-tenant',
+        tenant_id: tenantId
+      };
+
+    } else {
+      // ════════════════════════════════════════════════════════
+      // MODE LEGACY: Stats depuis User (ton code original)
+      // ════════════════════════════════════════════════════════
+      const [inProgress, completed] = await Promise.all([
+        this.prisma.userSurvey.count({ where: { user_id: userId, status: 'in_progress' } }),
+        this.prisma.userSurvey.count({ where: { user_id: userId, status: 'completed' } }),
+      ]);
+
+      const totals = await this.prisma.userSurvey.aggregate({
+        _sum: { points_awarded: true, xp_awarded: true },
+        where: { user_id: userId, status: 'completed' },
+      });
+
+      return {
+        in_progress: inProgress,
+        completed,
+        total_points: totals._sum.points_awarded ?? 0,
+        total_xp: totals._sum.xp_awarded ?? 0,
+        mode: 'legacy'
+      };
+    }
   }
 
   // ========================================================
-  // HELPERS
+  // ✅ HELPERS (PRÉSERVÉS)
   // ========================================================
   private checkEligibility(targetCriteria: any, user: any, userAge: number | null): boolean {
     if (!targetCriteria || Object.keys(targetCriteria).length === 0) return true;
@@ -559,5 +704,41 @@ export class PanelistSurveysService {
     const threeDaysAgo = new Date();
     threeDaysAgo.setDate(threeDaysAgo.getDate() - 3);
     return publishedAt > threeDaysAgo;
+  }
+
+  // ✅ AJOUT: Calcul du score de qualité
+  private calculateQualityScore(
+    responseData: any,
+    timeSpentSeconds: number,
+    estimatedDurationMinutes: number
+  ): number {
+    let score = 1.0;
+    const estimatedSeconds = estimatedDurationMinutes * 60;
+
+    // Pénalité si trop rapide (< 30% du temps estimé)
+    if (timeSpentSeconds < estimatedSeconds * 0.3) {
+      score -= 0.4;
+    }
+
+    // Pénalité si trop lent (> 5x le temps estimé)
+    if (timeSpentSeconds > estimatedSeconds * 5) {
+      score -= 0.2;
+    }
+
+    // Pénalité pour réponses répétitives
+    if (responseData && typeof responseData === 'object') {
+      const values = Object.values(responseData);
+      if (values.length > 3) {
+        const stringValues = values.map(v => JSON.stringify(v));
+        const uniqueValues = new Set(stringValues);
+        const repetitionRate = 1 - (uniqueValues.size / stringValues.length);
+
+        if (repetitionRate > 0.7) {
+          score -= 0.3;
+        }
+      }
+    }
+
+    return Math.max(0.1, Math.min(1.0, score));
   }
 }

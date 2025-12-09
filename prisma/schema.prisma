@@ -1,5 +1,6 @@
 // prisma/schema.prisma
-// Schéma Prisma corrigé - Compatible avec migration V3
+// Schéma Prisma COMPLET - Multi-Tenant intégré
+// Version: 2.0 - Panel Multi-Tenant
 
 generator client {
   provider      = "prisma-client-js"
@@ -9,6 +10,515 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+// ==============================================================================
+// MULTI-TENANT CORE
+// ==============================================================================
+
+model Tenant {
+  id   Int    @id @default(autoincrement())
+  code String @unique @db.VarChar(50)
+  name String @db.VarChar(100)
+
+  type      String  @default("client") @db.VarChar(20)
+  is_master Boolean @default(false)
+  parent_id Int?
+
+  domain        String? @unique @db.VarChar(255)
+  custom_domain String? @unique @db.VarChar(255)
+
+  max_panelists Int @default(10000)
+  max_surveys   Int @default(100)
+  max_admins    Int @default(10)
+
+  status     String    @default("active") @db.VarChar(20)
+  trial_ends DateTime?
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  parent   Tenant?  @relation("TenantHierarchy", fields: [parent_id], references: [id])
+  children Tenant[] @relation("TenantHierarchy")
+
+  theme             TenantTheme?
+  settings          TenantSettings?
+  modules           TenantModule[]
+  admins            TenantAdmin[]
+  panelists         TenantPanelist[]
+  contents          TenantContent[]
+  navigation_config TenantNavigationConfig?
+  menu_items        TenantMenuItem[]
+  home_config       TenantHomeConfig?
+  surveys           Survey[]
+  activities        Activity[]
+  news_articles     NewsArticle[]
+
+  @@index([code])
+  @@index([type])
+  @@index([is_master])
+  @@index([status])
+  @@index([parent_id])
+  @@map("tenants")
+}
+
+model TenantTheme {
+  id        Int @id @default(autoincrement())
+  tenant_id Int @unique
+
+  primary_color    String @default("#FF6B00") @db.VarChar(20)
+  secondary_color  String @default("#1E3A5F") @db.VarChar(20)
+  accent_color     String @default("#4CAF50") @db.VarChar(20)
+  background_color String @default("#FFFFFF") @db.VarChar(20)
+  text_color       String @default("#212121") @db.VarChar(20)
+  error_color      String @default("#F44336") @db.VarChar(20)
+  success_color    String @default("#4CAF50") @db.VarChar(20)
+  warning_color    String @default("#FF9800") @db.VarChar(20)
+
+  logo_url       String? @db.VarChar(500)
+  logo_public_id String? @db.VarChar(255)
+  favicon_url    String? @db.VarChar(500)
+  login_bg_url   String? @db.VarChar(500)
+
+  icon_pack     String @default("material") @db.VarChar(30)
+  border_radius String @default("medium") @db.VarChar(20)
+  font_family   String @default("Inter") @db.VarChar(100)
+
+  dark_mode_enabled Boolean @default(false)
+  dark_primary      String? @db.VarChar(20)
+  dark_background   String? @db.VarChar(20)
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@map("tenant_themes")
+}
+
+model TenantSettings {
+  id        Int @id @default(autoincrement())
+  tenant_id Int @unique
+
+  default_language    String   @default("fr") @db.VarChar(5)
+  supported_languages String[] @default(["fr"])
+  supported_countries Int[]    @default([])
+
+  reward_system        String  @default("points") @db.VarChar(20)
+  points_to_xp_ratio   Float   @default(10)
+  allow_point_transfer Boolean @default(false)
+
+  allow_shared_surveys     Boolean @default(true)
+  can_create_surveys       Boolean @default(false)
+  default_survey_reward    Int     @default(50)
+  require_profile_complete Boolean @default(false)
+
+  registration_mode    String  @default("open") @db.VarChar(20)
+  require_phone_verify Boolean @default(true)
+  require_email_verify Boolean @default(false)
+  min_age              Int     @default(18)
+
+  enable_comments    Boolean @default(true)
+  enable_likes       Boolean @default(true)
+  enable_shares      Boolean @default(true)
+  enable_leaderboard Boolean @default(true)
+
+  enable_push  Boolean @default(true)
+  enable_email Boolean @default(true)
+  enable_sms   Boolean @default(false)
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@map("tenant_settings")
+}
+
+model TenantModule {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+
+  module_type String  @db.VarChar(50)
+  is_enabled  Boolean @default(true)
+
+  default_points_reward Int  @default(0)
+  default_xp_reward     Int  @default(0)
+  config                Json @default("{}")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, module_type])
+  @@index([tenant_id])
+  @@index([module_type])
+  @@index([is_enabled])
+  @@map("tenant_modules")
+}
+
+model TenantAdmin {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+  user_id   Int
+
+  role        String  @default("admin") @db.VarChar(30)
+  permissions Json    @default("[]")
+  is_active   Boolean @default(true)
+
+  invited_by  Int?
+  invited_at  DateTime  @default(now())
+  accepted_at DateTime?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id])
+  @@index([user_id])
+  @@index([role])
+  @@map("tenant_admins")
+}
+
+model TenantPanelist {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+  user_id   Int
+
+  status    String   @default("active") @db.VarChar(20)
+  joined_at DateTime @default(now())
+
+  total_points     Int @default(0)
+  available_points Int @default(0)
+  xp               Int @default(0)
+  level            Int @default(1)
+
+  surveys_completed    Int       @default(0)
+  activities_completed Int       @default(0)
+  last_activity_at     DateTime?
+
+  notification_prefs Json @default("{}")
+  metadata           Json @default("{}")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant       Tenant                    @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  user         User                      @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  transactions TenantPointTransaction[]
+
+  @@unique([tenant_id, user_id])
+  @@index([tenant_id])
+  @@index([user_id])
+  @@index([status])
+  @@index([level])
+  @@index([xp])
+  @@map("tenant_panelists")
+}
+
+model TenantPointTransaction {
+  id          Int @id @default(autoincrement())
+  panelist_id Int
+
+  amount      Int
+  type        String @db.VarChar(20) // "credit", "debit"
+  action_type String @db.VarChar(50) // "survey_completion", "quiz", "withdrawal", etc.
+
+  source_type String? @db.VarChar(50)
+  source_id   Int?
+
+  balance_after Int
+  description   String? @db.Text
+  metadata      Json    @default("{}")
+
+  created_at DateTime @default(now())
+
+  panelist TenantPanelist @relation(fields: [panelist_id], references: [id], onDelete: Cascade)
+
+  @@index([panelist_id])
+  @@index([action_type])
+  @@index([created_at])
+  @@map("tenant_point_transactions")
+}
+
+model TenantContent {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+
+  content_type String @db.VarChar(50)
+  content_key  String @db.VarChar(100)
+
+  title_fr   String? @db.VarChar(255)
+  title_en   String? @db.VarChar(255)
+  content_fr String? @db.Text
+  content_en String? @db.Text
+
+  image_url String? @db.VarChar(500)
+  video_url String? @db.VarChar(500)
+
+  cta_text_fr String? @db.VarChar(100)
+  cta_text_en String? @db.VarChar(100)
+  cta_link    String? @db.VarChar(255)
+
+  is_active  Boolean   @default(true)
+  start_date DateTime?
+  end_date   DateTime?
+  sort_order Int       @default(0)
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, content_type, content_key])
+  @@index([tenant_id])
+  @@index([content_type])
+  @@index([is_active])
+  @@map("tenant_contents")
+}
+
+model TenantNavigationConfig {
+  id        Int @id @default(autoincrement())
+  tenant_id Int @unique
+
+  navigation_type String @default("bottom_nav") @db.VarChar(30)
+  nav_style       String @default("elevated") @db.VarChar(20)
+
+  nav_background_color String @default("#FFFFFF") @db.VarChar(20)
+  nav_active_color     String @default("#FF6B00") @db.VarChar(20)
+  nav_inactive_color   String @default("#9E9E9E") @db.VarChar(20)
+
+  icon_style String @default("outlined") @db.VarChar(20)
+  icon_size  String @default("medium") @db.VarChar(20)
+
+  show_labels             Boolean @default(true)
+  show_labels_active_only Boolean @default(false)
+
+  enable_animations Boolean @default(true)
+  animation_type    String  @default("scale") @db.VarChar(20)
+
+  show_badges Boolean @default(true)
+  badge_style String  @default("dot") @db.VarChar(20)
+
+  hide_on_scroll  Boolean @default(false)
+  haptic_feedback Boolean @default(true)
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant     Tenant           @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  menu_items TenantMenuItem[]
+
+  @@map("tenant_navigation_configs")
+}
+
+model TenantMenuItem {
+  id            Int @id @default(autoincrement())
+  tenant_id     Int
+  nav_config_id Int
+
+  key      String @db.VarChar(50)
+  label_fr String @db.VarChar(50)
+  label_en String @db.VarChar(50)
+
+  icon_name       String  @db.VarChar(100)
+  icon_active     String? @db.VarChar(100)
+  icon_library    String  @default("material") @db.VarChar(30)
+  custom_icon_url String? @db.VarChar(500)
+
+  route String @db.VarChar(100)
+
+  position   String  @default("main") @db.VarChar(20)
+  sort_order Int     @default(0)
+  is_visible Boolean @default(true)
+
+  require_auth      Boolean @default(true)
+  depends_on_module String? @db.VarChar(50)
+  min_level         Int     @default(0)
+
+  show_badge   Boolean @default(false)
+  badge_source String? @db.VarChar(50)
+
+  custom_color String?  @db.VarChar(20)
+  highlight    Boolean  @default(false)
+  metadata     Json     @default("{}")
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant     Tenant                 @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  nav_config TenantNavigationConfig @relation(fields: [nav_config_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, key])
+  @@index([tenant_id])
+  @@index([nav_config_id])
+  @@index([position])
+  @@index([sort_order])
+  @@map("tenant_menu_items")
+}
+
+model TenantHomeConfig {
+  id        Int @id @default(autoincrement())
+  tenant_id Int @unique
+
+  layout_type     String @default("sections") @db.VarChar(20)
+  sections_config Json   @default("[]")
+
+  welcome_section_enabled Boolean @default(true)
+  welcome_show_avatar     Boolean @default(true)
+  welcome_show_level      Boolean @default(true)
+  welcome_show_points     Boolean @default(true)
+
+  quick_actions_enabled Boolean @default(true)
+  quick_actions_style   String  @default("cards") @db.VarChar(20)
+  quick_actions_config  Json    @default("[]")
+
+  carousel_enabled  Boolean @default(true)
+  carousel_autoplay Boolean @default(true)
+  carousel_interval Int     @default(5000)
+
+  section_spacing    String @default("normal") @db.VarChar(20)
+  card_style         String @default("elevated") @db.VarChar(20)
+  card_border_radius String @default("medium") @db.VarChar(20)
+
+  metadata   Json     @default("{}")
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+
+  @@map("tenant_home_configs")
+}
+
+// ==============================================================================
+// ACTIVITIES (Quiz, Votes, Débats)
+// ==============================================================================
+
+model Activity {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+
+  type  String @db.VarChar(20) // "quiz", "vote", "debate"
+  title String @db.VarChar(255)
+
+  description String? @db.Text
+  content     Json    @default("{}") // Structure dépend du type
+
+  cover_image_url       String? @db.VarChar(500)
+  cover_image_public_id String? @db.VarChar(255)
+
+  points_reward Int @default(0)
+  xp_reward     Int @default(0)
+
+  status       String    @default("draft") @db.VarChar(20)
+  published_at DateTime?
+  expires_at   DateTime?
+
+  max_participants     Int @default(0) // 0 = illimité
+  current_participants Int @default(0)
+
+  view_count    Int   @default(0)
+  like_count    Int   @default(0)
+  comment_count Int   @default(0)
+  share_count   Int   @default(0)
+
+  created_by Int
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant         Tenant                  @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  creator        User                    @relation(fields: [created_by], references: [id])
+  participations ActivityParticipation[]
+
+  @@index([tenant_id])
+  @@index([type])
+  @@index([status])
+  @@index([created_by])
+  @@index([published_at])
+  @@index([expires_at])
+  @@map("activities")
+}
+
+model ActivityParticipation {
+  id          Int @id @default(autoincrement())
+  activity_id Int
+  user_id     Int
+
+  response_data Json   @default("{}")
+  score         Float? @db.Real // Pour les quiz
+
+  points_awarded Int @default(0)
+  xp_awarded     Int @default(0)
+
+  started_at   DateTime  @default(now())
+  completed_at DateTime?
+
+  ip_address  String? @db.VarChar(45)
+  device_info Json    @default("{}")
+
+  created_at DateTime @default(now())
+
+  activity Activity @relation(fields: [activity_id], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([activity_id, user_id])
+  @@index([activity_id])
+  @@index([user_id])
+  @@index([completed_at])
+  @@map("activity_participations")
+}
+
+// ==============================================================================
+// NEWS / ACTUALITÉS
+// ==============================================================================
+
+model NewsArticle {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+
+  title   String  @db.VarChar(255)
+  slug    String  @db.VarChar(255)
+  excerpt String? @db.VarChar(500)
+  content String  @db.Text
+
+  cover_image_url       String? @db.VarChar(500)
+  cover_image_public_id String? @db.VarChar(255)
+
+  category String? @db.VarChar(50)
+  tags     String[] @default([])
+
+  status       String    @default("draft") @db.VarChar(20)
+  published_at DateTime?
+  featured     Boolean   @default(false)
+
+  view_count    Int @default(0)
+  like_count    Int @default(0)
+  comment_count Int @default(0)
+  share_count   Int @default(0)
+
+  created_by Int
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  tenant  Tenant @relation(fields: [tenant_id], references: [id], onDelete: Cascade)
+  creator User   @relation(fields: [created_by], references: [id])
+
+  @@unique([tenant_id, slug])
+  @@index([tenant_id])
+  @@index([status])
+  @@index([published_at])
+  @@index([featured])
+  @@index([category])
+  @@map("news_articles")
 }
 
 // ==============================================================================
@@ -28,7 +538,7 @@ model Country {
   regions        Region[]
   users          User[]
   paymentMethods PaymentMethod[]
-  participants   PaymentParticipant[] // ✅ AJOUTÉ
+  participants   PaymentParticipant[]
 
   @@index([code])
   @@index([is_active])
@@ -171,7 +681,6 @@ model User {
 
   profile_data Json @default("{}")
 
-  // ✅ NOUVEAUX CHAMPS POUR PHOTO DE PROFIL
   avatar_url       String? @db.VarChar(500)
   avatar_public_id String? @db.VarChar(255)
   avatar_metadata  Json?   @default("{}")
@@ -188,12 +697,10 @@ model User {
 
   country_id Int?
   country    Country? @relation(fields: [country_id], references: [id])
-
-  region_id Int?
-  region    Region? @relation(fields: [region_id], references: [id])
-
-  city_id  Int?
-  city_ref City? @relation(fields: [city_id], references: [id])
+  region_id  Int?
+  region     Region?  @relation(fields: [region_id], references: [id])
+  city_id    Int?
+  city_ref   City?    @relation(fields: [city_id], references: [id])
 
   city    String? @db.VarChar(100)
   address String? @db.VarChar(255)
@@ -236,6 +743,7 @@ model User {
   phone_verified_at DateTime?
   email_verified_at DateTime?
 
+  // Relations existantes
   user_surveys     UserSurvey[]
   user_badges      UserBadge[]
   xpTransactions   XpTransaction[]
@@ -247,6 +755,13 @@ model User {
   created_surveys  Survey[]
   action_logs      ActionLog[]
   otp_codes        OtpCode[]
+
+  // Nouvelles relations multi-tenant
+  tenant_admin_roles     TenantAdmin[]
+  tenant_memberships     TenantPanelist[]
+  created_activities     Activity[]
+  activity_participations ActivityParticipation[]
+  created_news           NewsArticle[]
 
   @@index([email])
   @@index([status])
@@ -269,6 +784,7 @@ model User {
 
 model Survey {
   id          Int     @id @default(autoincrement())
+  tenant_id   Int? // ✅ AJOUTÉ - null = appartient au master
   title       String  @db.VarChar(255)
   description String? @db.Text
 
@@ -305,14 +821,22 @@ model Survey {
   updated_at DateTime @updatedAt
   legacy_id  Int?     @unique
 
-  // ✅ AJOUTER CES 3 CHAMPS POUR L'IMAGE DE COUVERTURE
   cover_image_url       String? @db.VarChar(500)
   cover_image_public_id String? @db.VarChar(255)
   cover_image_metadata  Json?   @default("{}")
 
+  // ✅ NOUVEAUX CHAMPS MULTI-TENANT
+  is_shareable                     Boolean @default(true) // Peut être partagé avec d'autres tenants
+  response_strategy                String  @default("unified") @db.VarChar(20) // "unified", "separated", "both"
+  prevent_cross_tenant_participation Boolean @default(true)
+
+  tenant          Tenant?                  @relation(fields: [tenant_id], references: [id])
   user_surveys    UserSurvey[]
   survey_analyses SurveyAnalysis[]
+  assignments     TenantSurveyAssignment[]
+  participation_locks SurveyParticipationLock[]
 
+  @@index([tenant_id])
   @@index([status])
   @@index([created_by])
   @@index([category_id])
@@ -322,10 +846,58 @@ model Survey {
   @@map("surveys")
 }
 
+// ✅ NOUVELLE TABLE : Assignation sondages aux tenants
+model TenantSurveyAssignment {
+  id        Int @id @default(autoincrement())
+  tenant_id Int
+  survey_id Int
+
+  assignment_type String @default("shared") @db.VarChar(20) // "exclusive", "shared", "syndicated"
+
+  custom_points_reward Int?
+  custom_xp_reward     Int?
+
+  max_responses     Int? // Quota pour ce tenant
+  current_responses Int  @default(0)
+
+  start_date DateTime?
+  end_date   DateTime?
+
+  is_active  Boolean  @default(true)
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  survey Survey @relation(fields: [survey_id], references: [id], onDelete: Cascade)
+
+  @@unique([tenant_id, survey_id])
+  @@index([tenant_id])
+  @@index([survey_id])
+  @@index([is_active])
+  @@map("tenant_survey_assignments")
+}
+
+// ✅ NOUVELLE TABLE : Prévention doublons cross-tenant
+model SurveyParticipationLock {
+  id        Int @id @default(autoincrement())
+  survey_id Int
+  user_id   Int
+
+  participated_tenant_id Int
+  participated_at        DateTime @default(now())
+
+  survey Survey @relation(fields: [survey_id], references: [id], onDelete: Cascade)
+
+  @@unique([survey_id, user_id]) // Un user ne peut participer qu'une fois, tous tenants confondus
+  @@index([survey_id])
+  @@index([user_id])
+  @@map("survey_participation_locks")
+}
+
 model UserSurvey {
   id        Int @id @default(autoincrement())
   user_id   Int
   survey_id Int
+  tenant_id Int? // ✅ AJOUTÉ - Sur quel tenant la participation a été faite
 
   status             String @default("in_progress") @db.VarChar(20)
   response_data      Json?
@@ -356,6 +928,7 @@ model UserSurvey {
   @@unique([user_id, survey_id])
   @@index([user_id])
   @@index([survey_id])
+  @@index([tenant_id])
   @@index([status])
   @@index([completed_at])
   @@index([quality_score])
@@ -368,15 +941,16 @@ model UserSurvey {
 
 model Badge {
   id          Int     @id @default(autoincrement())
+  tenant_id   Int? // ✅ AJOUTÉ - null = badge global
   name        String  @db.VarChar(100)
   description String? @db.Text
   icon        String? @db.VarChar(255)
-  image_url   String? @db.VarChar(500) // ✅ AJOUTÉ
+  image_url   String? @db.VarChar(500)
   color       String? @db.VarChar(20)
   legacy_id   Int?    @unique
 
   xp_required Int    @default(0)
-  criteria    Json   @default("{}") // ✅ RENOMMÉ de "conditions"
+  criteria    Json   @default("{}")
   rarity      String @default("common") @db.VarChar(20)
 
   is_active  Boolean @default(true)
@@ -387,6 +961,7 @@ model Badge {
 
   user_badges UserBadge[]
 
+  @@index([tenant_id])
   @@index([rarity])
   @@index([xp_required])
   @@index([is_active])
@@ -397,10 +972,11 @@ model UserBadge {
   id            Int      @id @default(autoincrement())
   user_id       Int
   badge_id      Int
+  tenant_id     Int? // ✅ AJOUTÉ - Sur quel tenant le badge a été gagné
   earned_at     DateTime @default(now())
   legacy_id     Int?     @unique
-  progress_data Json     @default("{}") // ✅ RENOMMÉ de "progress"
-  is_visible    Boolean  @default(true) // ✅ AJOUTÉ
+  progress_data Json     @default("{}")
+  is_visible    Boolean  @default(true)
 
   user  User  @relation(fields: [user_id], references: [id], onDelete: Cascade)
   badge Badge @relation(fields: [badge_id], references: [id], onDelete: Cascade)
@@ -408,6 +984,7 @@ model UserBadge {
   @@unique([user_id, badge_id])
   @@index([user_id])
   @@index([badge_id])
+  @@index([tenant_id])
   @@index([earned_at])
   @@map("user_badges")
 }
@@ -415,6 +992,7 @@ model UserBadge {
 model XpTransaction {
   id          Int      @id @default(autoincrement())
   user_id     Int
+  tenant_id   Int? // ✅ AJOUTÉ
   amount      Int
   action_type String   @db.VarChar(50)
   source_type String   @db.VarChar(50)
@@ -426,6 +1004,7 @@ model XpTransaction {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([action_type])
   @@index([created_at])
   @@map("xp_transactions")
@@ -438,6 +1017,7 @@ model XpTransaction {
 model SurveyAnalysis {
   id           Int     @id @default(autoincrement())
   survey_id    Int
+  tenant_id    Int? // ✅ AJOUTÉ - null = analyse globale
   title        String  @db.VarChar(255)
   content      String  @db.Text
   ai_generated Boolean @default(true)
@@ -459,6 +1039,7 @@ model SurveyAnalysis {
   survey Survey @relation(fields: [survey_id], references: [id], onDelete: Cascade)
 
   @@index([survey_id])
+  @@index([tenant_id])
   @@index([is_published])
   @@index([popularity_score])
   @@index([created_at])
@@ -468,6 +1049,7 @@ model SurveyAnalysis {
 model Comment {
   id        Int    @id @default(autoincrement())
   user_id   Int
+  tenant_id Int? // ✅ AJOUTÉ
   content   String @db.Text
   legacy_id Int?   @unique
 
@@ -491,6 +1073,7 @@ model Comment {
   replies Comment[] @relation("CommentReplies")
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([target_type, target_id])
   @@index([parent_id])
   @@index([created_at])
@@ -498,8 +1081,9 @@ model Comment {
 }
 
 model Like {
-  id      Int @id @default(autoincrement())
-  user_id Int
+  id        Int @id @default(autoincrement())
+  user_id   Int
+  tenant_id Int? // ✅ AJOUTÉ
 
   target_type String @db.VarChar(50)
   target_id   Int
@@ -509,14 +1093,16 @@ model Like {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@unique([user_id, target_type, target_id])
+  @@index([tenant_id])
   @@index([target_type, target_id])
   @@index([created_at])
   @@map("likes")
 }
 
 model Share {
-  id      Int @id @default(autoincrement())
-  user_id Int
+  id        Int @id @default(autoincrement())
+  user_id   Int
+  tenant_id Int? // ✅ AJOUTÉ
 
   target_type String @db.VarChar(50)
   target_id   Int
@@ -529,6 +1115,7 @@ model Share {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([target_type, target_id])
   @@index([platform])
   @@index([created_at])
@@ -541,7 +1128,8 @@ model Share {
 
 model NotificationTemplate {
   id         Int      @id @default(autoincrement())
-  key        String   @unique @db.VarChar(100)
+  tenant_id  Int? // ✅ AJOUTÉ - null = template global
+  key        String   @db.VarChar(100)
   title_fr   String   @db.VarChar(255)
   title_en   String   @db.VarChar(255)
   message_fr String   @db.Text
@@ -552,7 +1140,9 @@ model NotificationTemplate {
 
   notifications Notification[]
 
+  @@unique([tenant_id, key])
   @@index([key])
+  @@index([tenant_id])
   @@index([is_active])
   @@map("notification_templates")
 }
@@ -560,6 +1150,7 @@ model NotificationTemplate {
 model Notification {
   id          Int @id @default(autoincrement())
   user_id     Int
+  tenant_id   Int? // ✅ AJOUTÉ
   template_id Int
 
   title   String @db.VarChar(255)
@@ -579,6 +1170,7 @@ model Notification {
   template NotificationTemplate @relation(fields: [template_id], references: [id])
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([is_read])
   @@index([created_at])
   @@index([type])
@@ -607,7 +1199,7 @@ model PaymentMethod {
 
   country          Country?             @relation(fields: [country_id], references: [id])
   payment_requests PaymentRequest[]
-  participants     PaymentParticipant[] // ✅ AJOUTÉ
+  participants     PaymentParticipant[]
 
   @@index([type])
   @@index([provider])
@@ -616,7 +1208,6 @@ model PaymentMethod {
   @@map("payment_methods")
 }
 
-// ✅ NOUVEAU MODÈLE AJOUTÉ
 model PaymentParticipant {
   id                Int     @id @default(autoincrement())
   firstname         String  @db.VarChar(100)
@@ -647,8 +1238,9 @@ model PaymentParticipant {
 
 model PaymentRequest {
   id                Int  @id @default(autoincrement())
-  user_id           Int? // ✅ RENDU NULLABLE
-  participant_id    Int? // ✅ AJOUTÉ
+  user_id           Int?
+  participant_id    Int?
+  tenant_id         Int? // ✅ AJOUTÉ
   payment_method_id Int
 
   amount_requested Int
@@ -674,11 +1266,12 @@ model PaymentRequest {
   transaction_id String? @db.VarChar(255)
 
   user           User?               @relation(fields: [user_id], references: [id], onDelete: Cascade)
-  participant    PaymentParticipant? @relation(fields: [participant_id], references: [id]) // ✅ AJOUTÉ
+  participant    PaymentParticipant? @relation(fields: [participant_id], references: [id])
   payment_method PaymentMethod       @relation(fields: [payment_method_id], references: [id])
 
   @@index([user_id])
-  @@index([participant_id]) // ✅ AJOUTÉ
+  @@index([participant_id])
+  @@index([tenant_id])
   @@index([payment_method_id])
   @@index([status])
   @@index([reference])
@@ -784,6 +1377,7 @@ model RolePermission {
 model ActionLog {
   id          Int      @id @default(autoincrement())
   user_id     Int
+  tenant_id   Int? // ✅ AJOUTÉ
   action      String   @db.VarChar(100)
   resource    String   @db.VarChar(50)
   resource_id Int?
@@ -795,11 +1389,16 @@ model ActionLog {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([action])
   @@index([resource])
   @@index([created_at])
   @@map("action_logs")
 }
+
+// ==============================================================================
+// SECURITY & FRAUD
+// ==============================================================================
 
 model DeviceFingerprint {
   id               Int    @id @default(autoincrement())
@@ -847,6 +1446,7 @@ model RegistrationAttempt {
 
   referral_code String? @db.VarChar(20)
   country_id    Int?
+  tenant_id     Int? // ✅ AJOUTÉ
 
   created_at DateTime @default(now())
 
@@ -856,6 +1456,7 @@ model RegistrationAttempt {
   @@index([ip_address])
   @@index([email])
   @@index([phone])
+  @@index([tenant_id])
   @@index([device_fingerprint_id])
   @@index([created_at])
   @@index([is_suspicious])
@@ -884,9 +1485,10 @@ model FraudRule {
 }
 
 model UserSession {
-  id       Int    @id @default(autoincrement())
-  user_id  Int
-  token_id String @unique @db.VarChar(255)
+  id        Int    @id @default(autoincrement())
+  user_id   Int
+  tenant_id Int? // ✅ AJOUTÉ
+  token_id  String @unique @db.VarChar(255)
 
   ip_address  String  @db.VarChar(45)
   user_agent  String  @db.Text
@@ -911,6 +1513,7 @@ model UserSession {
   user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([token_id])
   @@index([ip_address])
   @@index([is_active])
@@ -922,6 +1525,7 @@ model UserSession {
 model SecurityEvent {
   id         Int    @id @default(autoincrement())
   user_id    Int?
+  tenant_id  Int? // ✅ AJOUTÉ
   event_type String @db.VarChar(50)
   severity   String @db.VarChar(20)
 
@@ -942,6 +1546,7 @@ model SecurityEvent {
   resolver User? @relation("SecurityEventResolver", fields: [resolved_by], references: [id])
 
   @@index([user_id])
+  @@index([tenant_id])
   @@index([event_type])
   @@index([severity])
   @@index([ip_address])

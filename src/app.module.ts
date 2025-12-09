@@ -23,6 +23,9 @@ import { PaymentModule } from './payments/payment.module';
 import { ReferenceDataModule } from './reference-data/reference-data.module';
 import { AnalysisModule } from './survey-analysis/analysis.module';
 import { SmsModule } from './sms/sms.module';
+import { TenantModule } from './tenant';
+import { NewsModule } from './news/news.module';
+import { ActivityModule } from './activity/activity.module';
 // import { SurveysModule } from './surveys'; // ← Décommentez quand vous créerez ce module
 
 @Module({
@@ -62,7 +65,10 @@ import { SmsModule } from './sms/sms.module';
     PaymentModule,
     ReferenceDataModule,
     AnalysisModule,
-    SmsModule
+    SmsModule,
+    TenantModule,
+    NewsModule,
+    ActivityModule,
 
 
   ],

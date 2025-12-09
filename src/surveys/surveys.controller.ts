@@ -55,9 +55,7 @@ import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ParseBoolPipe } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiConsumes, ApiBody } from '@nestjs/swagger';
-
-import { PanelistMatrixExportService } from './services/panelist-matrix-export.service';
-import { PanelistMatrixExportDto, ExportFormat } from './dto/panelist-matrix-export.dto';
+import { TenantId } from '../tenant/decorators/tenant.decorators';
 
 
 @ApiTags('📋 Surveys Management')
@@ -67,279 +65,11 @@ import { PanelistMatrixExportDto, ExportFormat } from './dto/panelist-matrix-exp
 export class SurveysController {
 
   constructor(private readonly surveysService: SurveysService,
-              private readonly crossExportService: CrossExportService,
-              private readonly panelistMatrixExportService: PanelistMatrixExportService  // ← AJOUTER
-              ) {}
+              private readonly crossExportService: CrossExportService) {}
 
   // ════════════════════════════════════════════════════════════
   // 🎯 ROUTES FIXES - TOUJOURS EN PREMIER
   // ════════════════════════════════════════════════════════════
-
-
-  /**
-   * GET /surveys/export/panelist-matrix
-   * Export matriciel : 1 ligne par panéliste, colonnes groupées par sondage
-   */
-  @Get('export/panelist-matrix')
-  @UseGuards(RBACGuard)
-  @RequirePermissions('analytics', ['export'])
-  @ApiOperation({
-    summary: 'Export matriciel Panélistes x Sondages',
-    description: `
-      Génère un export Excel où :
-      - Chaque LIGNE = un panéliste
-      - Les COLONNES sont GROUPÉES par sondage
-      - Sous chaque sondage, les colonnes sont les questions
-
-      Idéal pour analyser les réponses de tous les panélistes
-      sur plusieurs sondages simultanément.
-    `
-  })
-  @ApiQuery({
-    name: 'survey_ids',
-    required: false,
-    type: String,
-    description: 'IDs des sondages séparés par virgule (ex: 1,2,3). Tous si non spécifié.'
-  })
-  @ApiQuery({
-    name: 'format',
-    required: false,
-    enum: ['xlsx', 'csv', 'json'],
-    description: 'Format d\'export (défaut: xlsx)'
-  })
-  @ApiQuery({
-    name: 'completed_only',
-    required: false,
-    type: Boolean,
-    description: 'Inclure uniquement les réponses complètes (défaut: true)'
-  })
-  @ApiQuery({
-    name: 'include_demographics',
-    required: false,
-    type: Boolean,
-    description: 'Inclure les infos démographiques (défaut: true)'
-  })
-  @ApiQuery({
-    name: 'freeze_columns',
-    required: false,
-    type: Number,
-    description: 'Nombre de colonnes à figer (0=aucune, 5=ID/Nom/Email, 15=toutes). Défaut: 5'
-  })
-  async exportPanelistMatrix(
-    @Res() res: Response,  // ✅ CORRIGÉ: @Res() EN PREMIER
-    @Query('survey_ids') surveyIdsStr?: string,
-    @Query('format') format?: string,
-    @Query('completed_only') completedOnlyStr?: string,
-    @Query('include_demographics') includeDemographicsStr?: string,
-    @Query('freeze_columns') freezeColumnsStr?: string
-  ) {
-    try {
-      // Parser les paramètres
-      const surveyIds = surveyIdsStr
-        ? surveyIdsStr.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id))
-        : undefined;
-
-      const exportFormat = (format || 'xlsx') as 'xlsx' | 'csv' | 'json';
-      const completedOnly = completedOnlyStr !== 'false';
-      const includeDemographics = includeDemographicsStr !== 'false';
-      const freezeColumns = freezeColumnsStr ? parseInt(freezeColumnsStr) : 5;
-
-      const dto: PanelistMatrixExportDto = {
-        survey_ids: surveyIds,
-        format: exportFormat as ExportFormat,
-        completed_only: completedOnly,
-        include_demographics: includeDemographics,
-        freeze_columns: Math.min(15, Math.max(0, freezeColumns))
-      };
-
-      const result = await this.panelistMatrixExportService.generatePanelistMatrix(dto);
-
-      // Format JSON
-      if (exportFormat === 'json') {
-        res.setHeader('Content-Type', 'application/json');
-        res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-        return res.json({
-          success: true,
-          data: result.data,
-          metadata: result.metadata
-        });
-      }
-
-      // Format CSV
-      if (exportFormat === 'csv') {
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-        return res.send(result.buffer);
-      }
-
-      // Format Excel (défaut)
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-      res.setHeader('Content-Length', result.buffer!.length);
-
-      return res.send(result.buffer);
-
-    } catch (error) {
-      console.error('❌ Erreur export matriciel:', error);
-      throw new BadRequestException(
-        error.message || 'Erreur lors de la génération de l\'export'
-      );
-    }
-  }
-
-
-  /**
-   * POST /surveys/export/panelist-matrix
-   * Version POST pour les requêtes complexes (body JSON)
-   */
-  @Post('export/panelist-matrix')
-  @UseGuards(RBACGuard)
-  @RequirePermissions('analytics', ['export'])
-  @ApiOperation({
-    summary: 'Export matriciel Panélistes x Sondages (POST)',
-    description: 'Version POST avec les options dans le body'
-  })
-  async exportPanelistMatrixPost(
-    @Res() res: Response,  // ✅ CORRIGÉ: @Res() EN PREMIER
-    @Body(ValidationPipe) dto: PanelistMatrixExportDto
-  ) {
-    try {
-      const result = await this.panelistMatrixExportService.generatePanelistMatrix(dto);
-
-      // Format JSON
-      if (dto.format === ExportFormat.JSON) {
-        res.setHeader('Content-Type', 'application/json');
-        return res.json({
-          success: true,
-          data: result.data,
-          metadata: result.metadata
-        });
-      }
-
-      // Format CSV
-      if (dto.format === ExportFormat.CSV) {
-        res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-        res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-        return res.send(result.buffer);
-      }
-
-      // Format Excel (défaut)
-      res.setHeader(
-        'Content-Type',
-        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-      );
-      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
-      res.setHeader('Content-Length', result.buffer!.length);
-
-      return res.send(result.buffer);
-
-    } catch (error) {
-      console.error('❌ Erreur export matriciel:', error);
-      throw new BadRequestException(
-        error.message || 'Erreur lors de la génération de l\'export'
-      );
-    }
-  }
-
-
-  /**
-   * GET /surveys/export/panelist-matrix/info
-   * Prévisualisation des données disponibles avant export
-   */
-  @Get('export/panelist-matrix/info')
-  @UseGuards(RBACGuard)
-  @RequirePermissions('analytics', ['read'])
-  @ApiOperation({
-    summary: 'Informations sur l\'export matriciel disponible',
-    description: 'Retourne les statistiques sur les données disponibles pour l\'export'
-  })
-  @ApiQuery({
-    name: 'survey_ids',
-    required: false,
-    type: String,
-    description: 'IDs des sondages séparés par virgule'
-  })
-  async getExportInfo(
-    @Query('survey_ids') surveyIdsStr?: string
-  ) {
-    const surveyIds = surveyIdsStr
-      ? surveyIdsStr.split(',').map(id => parseInt(id.trim())).filter(id => !isNaN(id))
-      : undefined;
-
-    // Récupérer les infos
-    const surveys = await this.surveysService['prisma'].survey.findMany({
-      where: surveyIds ? { id: { in: surveyIds } } : {},
-      select: {
-        id: true,
-        title: true,
-        definition: true,
-        _count: {
-          select: { user_surveys: true }
-        }
-      }
-    });
-
-    // Compter les panélistes uniques
-    const panelistCount = await this.surveysService['prisma'].userSurvey.groupBy({
-      by: ['user_id'],
-      where: {
-        survey_id: surveyIds ? { in: surveyIds } : undefined,
-        status: 'completed'
-      }
-    });
-
-    // Extraire les questions
-    let totalQuestions = 0;
-    const surveyInfos = surveys.map(survey => {
-      let questionCount = 0;
-
-      if (survey.definition) {
-        const definition = survey.definition as any;
-        const pages = definition.pages || [];
-        pages.forEach((page: any) => {
-          const elements = page.elements || [];
-          elements.forEach((element: any) => {
-            if (element.type === 'panel') {
-              questionCount += (element.elements || []).filter(
-                (e: any) => !['html', 'image', 'expression'].includes(e.type)
-              ).length;
-            } else if (!['html', 'image', 'expression'].includes(element.type)) {
-              questionCount++;
-            }
-          });
-        });
-      }
-
-      totalQuestions += questionCount;
-
-      return {
-        id: survey.id,
-        title: survey.title,
-        response_count: survey._count.user_surveys,
-        question_count: questionCount
-      };
-    });
-
-    return {
-      success: true,
-      message: 'Informations sur l\'export disponible',
-      data: {
-        surveys: surveyInfos,
-        summary: {
-          total_surveys: surveys.length,
-          total_questions: totalQuestions,
-          total_panelists: panelistCount.length,
-          total_responses: surveys.reduce((sum, s) => sum + s._count.user_surveys, 0),
-          estimated_columns: totalQuestions + 15,
-          estimated_rows: panelistCount.length + 2
-        },
-        available_formats: ['xlsx', 'csv', 'json']
-      }
-    };
-  }
 
 
   /**
@@ -869,18 +599,37 @@ export class SurveysController {
 
   /**
    * PUT /surveys/:id/responses/complete
+   * ✅ Support multi-tenant optionnel via header X-Tenant-Code
    */
   @Put(':id/responses/complete')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Terminer une réponse' })
+  @ApiOperation({
+    summary: 'Terminer une réponse',
+    description: `
+    Complète une réponse de sondage et attribue les récompenses (XP + Points).
+
+    **Mode Multi-Tenant (optionnel)**:
+    - Si header X-Tenant-Code est présent → récompenses vers TenantPanelist
+    - Sinon → mode legacy (récompenses vers User global)
+  `
+  })
   async completeResponse(
     @Param('id', ParseIntPipe) surveyId: number,
     @Body(ValidationPipe) responseDto: CreateSurveyResponseDto,
-    @CurrentUser() user: any
+    @CurrentUser() user: any,
+    @TenantId() tenantId?: number  // ✅ Type: number | undefined
   ) {
     const userId = user.sub || user.userId || user.id;
-    return this.surveysService.completeSurveyResponse(surveyId, userId, responseDto);
+
+    // ✅ CORRIGÉ: Passer undefined si null (pas de conversion)
+    return this.surveysService.completeSurveyResponse(
+      surveyId,
+      userId,
+      responseDto,
+      tenantId  // undefined si pas de tenant
+    );
   }
+
 
   /**
    * GET /surveys/:id/responses/me
